@@ -1,6 +1,6 @@
 import { brokerTakeProfit } from "@/lib/take-profit";
 import "@/server/env";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { store } from "@/server/db";
 import { withLock } from "@/server/locks";
@@ -16,6 +16,10 @@ const adapter = new Mt5Adapter();
 const intervalMs = Number(process.env.WORKER_INTERVAL_MS ?? 500);
 const maintenanceIntervalMs = Number(process.env.MAINTENANCE_INTERVAL_MS ?? 300000);
 let lastMaintenanceAt = 0;
+let lastLiveUpdateAt = 0;
+let browserOpen = true;
+let browserCheckPending = false;
+let lastBrowserCheckAt = 0;
 let lastTickExecutionSkippedAt = 0;
 let consecutiveWorkerFailures = 0;
 const browserRequired = process.env.TRADER_BROWSER_REQUIRED === "true";
@@ -40,6 +44,7 @@ async function loop() {
     const { market, resetTriggered } = resolveSessionAdaptiveMarket(live.market, previousMarket, tick, settings);
     const brokerPositions = live.positions;
     const brokerPendingOrders = live.pendingOrders;
+    lastLiveUpdateAt = Date.now();
     store.setTick(tick);
     store.setAccount(account);
     store.setMarket(market);
@@ -95,6 +100,7 @@ async function loop() {
       entryGate
     });
     for (const intent of result.intents) {
+      await refreshLiveDuringBatch(config.symbol);
       const stampedIntent = intent.action === "OPEN"
         ? { ...intent, idempotencyKey: `${settings.adaptiveHighLowMode}:${intent.idempotencyKey}`, strategyMode: settings.adaptiveHighLowMode }
         : intent;
@@ -119,17 +125,31 @@ async function loop() {
   } finally {
     runMaintenance();
     if (!shouldStopWithLauncher()) {
-      setTimeout(loop, intervalMs).unref();
+      // Keep the worker alive while a failed bridge is being restarted.
+      setTimeout(loop, intervalMs);
     } else {
       stopWorker("Launcher or Chrome UI was closed. Stopping MT5 worker.");
     }
   }
 }
 
+// Keep real broker data fresh while a large grid takes multiple requests to sync.
+// This is not a heartbeat: failed reads still take the normal unhealthy path.
+async function refreshLiveDuringBatch(symbol: string) {
+  if (Date.now() - lastLiveUpdateAt < 1000) return;
+  const live = await adapter.liveSnapshot(symbol);
+  assertUsableTick(live.tick);
+  store.setTick(live.tick);
+  store.setAccount(live.account);
+  store.setBrokerSnapshot({ positions: live.positions, pendingOrders: live.pendingOrders });
+  lastLiveUpdateAt = Date.now();
+}
+
 async function syncPendingGridToMarket(config: StrategyConfig, market: MarketState, tick: Tick, currentMode: Position["strategyMode"]) {
   if (currentMode === "recent") return;
   const pendingPositions = store.listPositions("PENDING").filter((position) => position.symbol === config.symbol && positionMatchesMode(position, currentMode));
   for (const position of pendingPositions) {
+    await refreshLiveDuringBatch(config.symbol);
     if (!isEntrySideReady(market, position.side)) {
       if (!position.brokerOrderId) throw new Error("Cannot cancel blocked pending entry without broker ticket");
       const result = await adapter.cancelPendingTicket(position.symbol, position.brokerOrderId);
@@ -255,6 +275,7 @@ async function reconcileOpenPositionProtection(
     if (position.status !== "OPEN") continue;
     const brokerPosition = brokerPositions.find((broker) => matchesBrokerPosition(position, broker));
     if (!brokerPosition) continue;
+    await refreshLiveDuringBatch(config.symbol);
     try {
       const result = await adapter.updatePositionProtection(
         position.symbol,
@@ -385,6 +406,7 @@ async function executeIntent(intent: TradeIntent, marketPrice: number) {
         const positions = store.listPositions("OPEN").filter((position) => position.symbol === intent.symbol && positionMatchesMode(position, settings.adaptiveHighLowMode));
         const brokerOrderIds: string[] = [];
         for (const position of positions) {
+          await refreshLiveDuringBatch(config.symbol);
           const result = await adapter.close(position.symbol, position.side, position.volume, position.levelIndex, position.levelPrice, position.strategyMode ?? settings.adaptiveHighLowMode);
           if (!result.ok) throw new Error(result.error ?? "Broker rejected close all");
           if (result.brokerOrderId) brokerOrderIds.push(result.brokerOrderId);
@@ -460,11 +482,17 @@ foreach ($browserProcessInfo in $browserProcesses) {
 }
 Write-Output "closed"
 `;
-  try {
-    return execFileSync("powershell.exe", ["-NoProfile", "-Command", script], { encoding: "utf8", windowsHide: true }).includes("open");
-  } catch {
-    return false;
+  if (!browserCheckPending && Date.now() - lastBrowserCheckAt >= 10000) {
+    browserCheckPending = true;
+    lastBrowserCheckAt = Date.now();
+    execFile("powershell.exe", ["-NoProfile", "-Command", script],
+      { encoding: "utf8", windowsHide: true, timeout: 5000 }, (error, stdout) => {
+        browserCheckPending = false;
+        // A slow/failed WMI query is not evidence that the browser was closed.
+        if (!error) browserOpen = stdout.trim() === "open";
+      });
   }
+  return browserOpen;
 }
 
 function stopWorker(message: string) {

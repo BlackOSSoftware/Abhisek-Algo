@@ -26,7 +26,7 @@ export async function GET(request: Request) {
   const sellReady = isEntrySideReady(market, "SELL");
   const entryReady = config.direction === "both" ? buyReady || sellReady : config.direction === "buy" ? buyReady : sellReady;
   const now = new Date();
-  const broker = full ? store.getBrokerSnapshot() : null;
+  const broker = store.getBrokerSnapshot();
   const health = getLiveHealth(tickUpdatedAt, broker?.updatedAt, broker?.error);
   const snapshot = {
     config,
@@ -76,7 +76,7 @@ function getLiveHealth(tickUpdatedAt: string | undefined, brokerUpdatedAt: strin
     return {
       live: false,
       state: "stale" as const,
-      issue: `Trading engine stopped. MT5 was closed or the MT5 worker is not running. Restart the full system from Start Trader.cmd before enabling the engine again. Last live update was ${Math.floor(tickAgeMs / 1000)} seconds ago.`,
+      issue: `Live MT5 updates are delayed. The worker may be busy or disconnected. If updates do not resume, check the worker log and restart from Start Trader.cmd. Last live update was ${Math.floor(tickAgeMs / 1000)} seconds ago.`,
       tickAgeSeconds
     };
   }
@@ -84,7 +84,7 @@ function getLiveHealth(tickUpdatedAt: string | undefined, brokerUpdatedAt: strin
     return {
       live: false,
       state: "stale" as const,
-      issue: `Trading engine stopped. MT5 broker sync is not updating because the MT5 worker is not running. Restart the full system from Start Trader.cmd before enabling the engine again. Last broker sync was ${Math.floor(brokerAgeMs / 1000)} seconds ago.`,
+      issue: `MT5 broker sync is delayed. If updates do not resume, check the worker log and restart from Start Trader.cmd. Last broker sync was ${Math.floor(brokerAgeMs / 1000)} seconds ago.`,
       tickAgeSeconds
     };
   }

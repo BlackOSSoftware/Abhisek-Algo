@@ -31,6 +31,8 @@ export class Mt5Adapter {
   private pending = new Map<string, { resolve: (value: unknown) => void; reject: (reason?: unknown) => void; timer: ReturnType<typeof setTimeout> }>();
   private seq = 0;
 
+  constructor(private readonly launch: typeof spawn = spawn) {}
+
   async tick(symbol: string): Promise<Tick> {
     return this.call<Tick>(["tick", symbol]);
   }
@@ -176,19 +178,21 @@ export class Mt5Adapter {
     return new Promise<T>((resolve, reject) => {
       const id = String(++this.seq);
       const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`MT5 bridge timeout after ${this.timeoutMs}ms: ${args[0]}`));
+        this.failBridge(child, new Error(`MT5 bridge timeout after ${this.timeoutMs}ms: ${args[0]}`));
       }, this.timeoutMs);
       timer.unref();
       this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
-      child.stdin!.write(`${JSON.stringify({ id, args })}\n`);
+      child.stdin!.write(`${JSON.stringify({ id, args })}\n`, (error) => {
+        if (error) this.failBridge(child, error);
+      });
     });
   }
 
   private ensureBridge() {
     if (this.child && !this.child.killed && this.child.stdin) return this.child;
-    this.child = spawn(this.python, [this.script, "serve"], {
+    this.child = this.launch(this.python, [this.script, "serve"], {
       env: process.env,
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"]
     });
     if (!this.child.stdin || !this.child.stdout || !this.child.stderr) {
@@ -197,7 +201,19 @@ export class Mt5Adapter {
     const child = this.child;
     const rl = createInterface({ input: child.stdout as NodeJS.ReadableStream });
     rl.on("line", (line) => {
-      const msg = JSON.parse(line) as { id: string; ok: boolean; data?: unknown; error?: string };
+      if (this.child !== child) return;
+      let msg: { id: string; ok: boolean; data?: unknown; error?: string };
+      try {
+        msg = JSON.parse(line);
+        if (!msg || typeof msg.ok !== "boolean") throw new Error("Invalid bridge response");
+      } catch {
+        this.failBridge(child, new Error("Invalid MT5 bridge response"));
+        return;
+      }
+      if (!msg.id && !msg.ok) {
+        this.failBridge(child, new Error(msg.error ?? "MT5 bridge startup failed"));
+        return;
+      }
       const pending = this.pending.get(msg.id);
       if (!pending) return;
       this.pending.delete(msg.id);
@@ -205,36 +221,31 @@ export class Mt5Adapter {
       if (msg.ok) pending.resolve(msg.data);
       else {
         const error = new Error(msg.error ?? "MT5 bridge error");
-        if (shouldRestartBridge(error.message)) this.restartBridge();
+        if (shouldRestartBridge(error.message)) this.failBridge(child, error);
         pending.reject(error);
       }
     });
-    child.stderr!.on("data", (chunk) => {
-      const error = new Error(String(chunk));
-      for (const pending of this.pending.values()) {
-        clearTimeout(pending.timer);
-        pending.reject(error);
-      }
-      this.pending.clear();
-    });
+    // Diagnostic stderr output alone is not a failed protocol request.
+    child.stderr!.on("data", (chunk) => process.stderr.write(chunk));
+    child.on("error", (error) => this.failBridge(child, error));
+    child.stdin!.on("error", (error) => this.failBridge(child, error));
     child.on("close", (code) => {
-      const error = new Error(`MT5 bridge closed with code ${code}`);
-      for (const pending of this.pending.values()) {
-        clearTimeout(pending.timer);
-        pending.reject(error);
-      }
-      this.pending.clear();
-      this.child = null;
+      rl.close();
+      this.failBridge(child, new Error(`MT5 bridge closed with code ${code}`));
     });
     return child;
   }
 
-  private restartBridge() {
-    const child = this.child;
+  private failBridge(child: ReturnType<typeof spawn>, error: Error) {
+    // A late close/error from an old process must not invalidate its replacement.
+    if (this.child !== child) return;
     this.child = null;
-    if (child && !child.killed) {
-      child.kill();
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
     }
+    this.pending.clear();
+    if (!child.killed) child.kill();
   }
 }
 
