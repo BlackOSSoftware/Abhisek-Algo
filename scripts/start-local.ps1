@@ -84,6 +84,15 @@ function Update-ProjectCode {
   }
   if ($behind -gt 0) {
     Invoke-RequiredCommand -FilePath "git" -Arguments @("pull", "--ff-only") -Description "Downloading latest code..."
+    # PowerShell keeps the already-parsed script in memory. Re-launch so the
+    # freshly pulled start-local.ps1 (and helpers) actually run.
+    Write-Host "Code updated; restarting launcher with the new scripts..." -ForegroundColor Cyan
+    $relaunch = Start-Process -FilePath "powershell.exe" -ArgumentList @(
+      "-NoProfile",
+      "-ExecutionPolicy", "Bypass",
+      "-File", $PSCommandPath
+    ) -WorkingDirectory $root.Path -Wait -PassThru -NoNewWindow
+    exit $relaunch.ExitCode
   } else {
     Write-Host "Code is already up to date." -ForegroundColor Green
   }
@@ -127,22 +136,22 @@ function Ensure-Mt5PythonPackage {
     return
   }
 
-  $python = if (Test-CommandAvailable "python") { "python" } else { throw "Python is required for the MT5 worker but was not found." }
-
-  # Probe without a Python traceback on stderr. With $ErrorActionPreference=Stop,
-  # a failed `import MetaTrader5` otherwise becomes a terminating NativeCommandError
-  # and never reaches the pip install branch.
-  $mt5Ok = $false
-  $prevEap = $ErrorActionPreference
-  $ErrorActionPreference = "Continue"
-  try {
-    & $python -c "import sys; import importlib.util; sys.exit(0 if importlib.util.find_spec('MetaTrader5') is not None else 1)" 1>$null 2>$null
-    $mt5Ok = ($LASTEXITCODE -eq 0)
-  } catch {
-    $mt5Ok = $false
-  } finally {
-    $ErrorActionPreference = $prevEap
+  $pythonCmd = Get-Command "python" -ErrorAction SilentlyContinue
+  if (-not $pythonCmd) {
+    throw "Python is required for the MT5 worker but was not found."
   }
+  $python = $pythonCmd.Source
+
+  # Probe via Start-Process so Python stderr never becomes a PowerShell
+  # NativeCommandError under $ErrorActionPreference=Stop.
+  $probeOut = Join-Path $env:TEMP "abhisek-mt5-probe-out.txt"
+  $probeErr = Join-Path $env:TEMP "abhisek-mt5-probe-err.txt"
+  $probe = Start-Process -FilePath $python -ArgumentList @(
+    "-c",
+    "import sys, importlib.util; sys.exit(0 if importlib.util.find_spec('MetaTrader5') is not None else 1)"
+  ) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $probeOut -RedirectStandardError $probeErr
+  $mt5Ok = ($probe.ExitCode -eq 0)
+  Remove-Item -LiteralPath $probeOut, $probeErr -Force -ErrorAction SilentlyContinue
 
   if (-not $mt5Ok) {
     Invoke-RequiredCommand -FilePath $python -Arguments @("-m", "pip", "install", "MetaTrader5") -Description "Installing missing MetaTrader5 Python package..."
