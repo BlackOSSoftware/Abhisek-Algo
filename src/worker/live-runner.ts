@@ -7,6 +7,7 @@ import { withLock } from "@/server/locks";
 import { Mt5Adapter } from "@/server/mt5-adapter";
 import { matchesBrokerPending, matchesBrokerPosition } from "@/server/broker-matching";
 import { rotateLogFiles } from "@/server/maintenance";
+import { shouldCancelPendingOnAdaptiveSync } from "@/server/pending-sync";
 import { createEntryStartGate, evaluateStrategy, releaseRecoveredEntryLocks } from "@/server/strategy-engine";
 import { isEntrySideReady, resolveSessionAdaptiveMarket } from "@/lib/adaptive-market";
 import type { MarketState, Position, Side, StrategyConfig, Tick, TradeIntent } from "@/lib/types";
@@ -165,12 +166,31 @@ async function syncPendingGridToMarket(config: StrategyConfig, market: MarketSta
     const nextLevelPrice = levelPriceFor(config, position.side, position.levelIndex, market);
     const nextLot = leg?.lotSize ?? position.volume;
     const triggerPrice = position.side === "BUY" ? tick.ask : tick.bid;
-    const shouldCancel = !leg?.enabled || !isPendingWaiting(position.side, nextLevelPrice, triggerPrice);
+    const shouldCancel = shouldCancelPendingOnAdaptiveSync({
+      legEnabled: Boolean(leg?.enabled),
+      side: position.side,
+      currentLevelPrice: position.levelPrice,
+      nextLevelPrice,
+      triggerPrice
+    });
 
     try {
       if (shouldCancel) {
-        const result = await adapter.close(position.symbol, position.side, position.volume, position.levelIndex, position.levelPrice, position.strategyMode);
+        if (!position.brokerOrderId) throw new Error(`Cannot cancel pending order for leg ${position.levelIndex} without broker ticket`);
+        // Ticket cancel only — never adapter.close(). close_order also market-closes a
+        // matching live position, which races with fills and creates spread losses.
+        const result = await adapter.cancelPendingTicket(position.symbol, position.brokerOrderId);
         if (!result.ok) throw new Error(result.error ?? `Could not cancel pending order for leg ${position.levelIndex}`);
+        if (result.skipped) {
+          store.event("PENDING_ORDER_CANCEL_SKIPPED_ALREADY_GONE", {
+            symbol: position.symbol,
+            side: position.side,
+            levelIndex: position.levelIndex,
+            brokerOrderId: position.brokerOrderId,
+            reason: "Pending already filled or removed; leave for promote/reconcile"
+          });
+          continue;
+        }
         store.closePosition(position.id, position.entryPrice, 0);
         store.releaseOpenLevel(position.symbol, position.side, position.levelIndex, position.levelPrice, position.strategyMode);
         store.event("PENDING_ORDER_CANCELLED_ON_ADAPTIVE_SYNC", {
@@ -229,8 +249,17 @@ function levelPriceFor(config: StrategyConfig, side: Side, levelIndex: number, m
   return side === "BUY" ? anchor - levelIndex * distance : anchor + levelIndex * distance;
 }
 
-function isPendingWaiting(side: Side, levelPrice: number, marketPrice: number) {
-  return side === "BUY" ? levelPrice < marketPrice : levelPrice > marketPrice;
+/** Close one tracked row without cancelling a same-level re-entry pending. */
+async function closeTrackedPosition(position: Position) {
+  if (position.status === "PENDING") {
+    if (!position.brokerOrderId) throw new Error(`Cannot cancel pending leg ${position.levelIndex} without broker ticket`);
+    return adapter.cancelPendingTicket(position.symbol, position.brokerOrderId);
+  }
+  return adapter.close(position.symbol, position.side, position.volume, position.levelIndex, position.levelPrice, position.strategyMode, {
+    closePending: false,
+    closePositions: true,
+    brokerTicket: position.brokerOrderId
+  });
 }
 
 function runMaintenance() {
@@ -381,8 +410,6 @@ async function executeIntent(intent: TradeIntent, marketPrice: number) {
         store.event("ORDER_OPENED", position);
       }
       if (intent.action === "CLOSE") {
-        const result = await adapter.close(intent.symbol, intent.side, intent.volume, intent.levelIndex, intent.levelPrice, intent.strategyMode ?? settings.adaptiveHighLowMode);
-        if (!result.ok) throw new Error(result.error ?? "Broker rejected close order");
         const position = store
           .listPositions()
           .find(
@@ -394,6 +421,13 @@ async function executeIntent(intent: TradeIntent, marketPrice: number) {
               intent.levelPrice !== undefined &&
               priceClose(p.levelPrice, intent.levelPrice)
           );
+        const result = position
+          ? await closeTrackedPosition(position)
+          : await adapter.close(intent.symbol, intent.side, intent.volume, intent.levelIndex, intent.levelPrice, intent.strategyMode ?? settings.adaptiveHighLowMode, {
+              closePending: false,
+              closePositions: true
+            });
+        if (!result.ok) throw new Error(result.error ?? "Broker rejected close order");
         if (position) {
           const pnl = (position.side === "BUY" ? marketPrice - position.entryPrice : position.entryPrice - marketPrice) * position.volume;
           store.closePosition(position.id, marketPrice, pnl);
@@ -407,7 +441,7 @@ async function executeIntent(intent: TradeIntent, marketPrice: number) {
         const brokerOrderIds: string[] = [];
         for (const position of positions) {
           await refreshLiveDuringBatch(config.symbol);
-          const result = await adapter.close(position.symbol, position.side, position.volume, position.levelIndex, position.levelPrice, position.strategyMode ?? settings.adaptiveHighLowMode);
+          const result = await closeTrackedPosition(position);
           if (!result.ok) throw new Error(result.error ?? "Broker rejected close all");
           if (result.brokerOrderId) brokerOrderIds.push(result.brokerOrderId);
           const pnl = (position.side === "BUY" ? marketPrice - position.entryPrice : position.entryPrice - marketPrice) * position.volume;

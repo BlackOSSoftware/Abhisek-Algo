@@ -94,13 +94,27 @@ export class Mt5Adapter {
     ]);
   }
 
-  async close(symbol: string, side?: Side, volume?: number, levelIndex?: number, levelPrice?: number, strategyMode?: AppSettings["adaptiveHighLowMode"]): Promise<Mt5OrderResult> {
-    const args = ["close", symbol];
-    if (side) args.push(side);
-    if (volume) args.push(String(volume));
-    if (levelIndex) args.push(String(levelIndex));
-    if (levelPrice) args.push(String(levelPrice));
-    if (strategyMode) args.push(strategyMode);
+  async close(
+    symbol: string,
+    side?: Side,
+    volume?: number,
+    levelIndex?: number,
+    levelPrice?: number,
+    strategyMode?: AppSettings["adaptiveHighLowMode"],
+    options?: { closePending?: boolean; closePositions?: boolean; brokerTicket?: string }
+  ): Promise<Mt5OrderResult> {
+    const args = [
+      "close",
+      symbol,
+      side ?? "",
+      volume != null ? String(volume) : "",
+      levelIndex != null ? String(levelIndex) : "",
+      levelPrice != null ? String(levelPrice) : "",
+      strategyMode ?? "",
+      String(options?.closePending ?? true),
+      String(options?.closePositions ?? true),
+      options?.brokerTicket ?? ""
+    ];
     return this.call<Mt5OrderResult>(args);
   }
 

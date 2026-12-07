@@ -97,6 +97,45 @@ class DuplicateProtectionTests(unittest.TestCase):
         self.assertTrue(result["skipped"])
         fake_mt5.order_send.assert_not_called()
 
+    def test_close_order_ignores_positions_with_foreign_magic(self):
+        foreign = SimpleNamespace(ticket=99, symbol="GOLD.i#", magic=bridge.MAGIC + 1, type=1,
+                                  comment="ag-a-S-19", price_open=3791.18, volume=0.01)
+        fake_mt5.positions_get = Mock(return_value=[foreign])
+        fake_mt5.orders_get = Mock(return_value=[])
+        with patch.object(bridge, "ensure_live_enabled"), patch.object(bridge, "resolve_symbol", return_value="GOLD.i#"), patch.object(bridge, "normalize_price", side_effect=lambda s, p: float(p)):
+            result = bridge.close_order("GOLD.i#", "SELL", 0.01, 19, 3791.18, "auto")
+        self.assertEqual(result["brokerOrderId"], "")
+        fake_mt5.order_send.assert_not_called()
+
+    def test_close_pending_false_never_market_closes_a_fill(self):
+        filled = SimpleNamespace(ticket=59688363253, identifier=59688363253, symbol="GOLD.i#",
+                                 magic=bridge.MAGIC, type=1, comment="ag-a-S-19",
+                                 price_open=3791.18, volume=0.01)
+        fake_mt5.positions_get = Mock(return_value=[filled])
+        fake_mt5.orders_get = Mock(return_value=[])
+        with patch.object(bridge, "ensure_live_enabled"), patch.object(bridge, "resolve_symbol", return_value="GOLD.i#"), patch.object(bridge, "normalize_price", side_effect=lambda s, p: float(p)):
+            result = bridge.close_order("GOLD.i#", "SELL", 0.01, 19, 3791.18, "auto",
+                                       close_pending=False, close_positions=False)
+        self.assertEqual(result["brokerOrderId"], "")
+        fake_mt5.order_send.assert_not_called()
+
+    def test_ticket_close_does_not_cancel_same_level_reentry_pending(self):
+        pending = SimpleNamespace(ticket=111, symbol="GOLD.i#", magic=bridge.MAGIC,
+                                  type=fake_mt5.ORDER_TYPE_BUY_LIMIT + 1, comment="ag-a-S-19",
+                                  price_open=3791.18, volume_current=0.01)
+        # SELL pending types: keep side helper happy via patch
+        open_pos = SimpleNamespace(ticket=222, identifier=222, symbol="GOLD.i#", magic=bridge.MAGIC,
+                                   type=1, comment="ag-a-S-19", price_open=3791.18, volume=0.01)
+        fake_mt5.orders_get = Mock(return_value=[pending])
+        fake_mt5.positions_get = Mock(return_value=[open_pos])
+        fake_mt5.order_send = Mock(return_value=SimpleNamespace(retcode=0, order=333, comment="ok"))
+        with patch.object(bridge, "ensure_live_enabled"), patch.object(bridge, "resolve_symbol", return_value="GOLD.i#"), patch.object(bridge, "normalize_price", side_effect=lambda s, p: float(p)), patch.object(bridge, "normalize_volume", side_effect=lambda s, v: float(v)), patch.object(bridge, "send_market_deal", return_value=SimpleNamespace(order=333)) as send_close, patch.object(bridge, "cancel_pending_order") as cancel_pending:
+            result = bridge.close_order("GOLD.i#", "SELL", 0.01, 19, 3791.18, "auto",
+                                       close_pending=False, close_positions=True, broker_ticket="222")
+        self.assertEqual(result["brokerOrderId"], "333")
+        send_close.assert_called_once()
+        cancel_pending.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

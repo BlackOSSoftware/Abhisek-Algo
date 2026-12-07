@@ -683,68 +683,94 @@ def open_market_order(symbol, side, volume, level_index=None, level_price=None, 
     }
 
 
-def close_order(symbol, side=None, volume=None, level_index=None, level_price=None, strategy_mode=None):
+def close_order(
+    symbol,
+    side=None,
+    volume=None,
+    level_index=None,
+    level_price=None,
+    strategy_mode=None,
+    close_pending=True,
+    close_positions=True,
+    broker_ticket=None,
+):
     ensure_live_enabled()
     real_symbol = resolve_symbol(symbol)
     closed = []
     normalized_level = None
+    side = None if side in (None, "") else side
+    volume = None if volume in (None, "") else volume
+    level_index = None if level_index in (None, "") else level_index
+    level_price = None if level_price in (None, "") else level_price
+    strategy_mode = None if strategy_mode in (None, "") else strategy_mode
+    broker_ticket = None if broker_ticket in (None, "") else str(broker_ticket)
+    do_close_pending = parse_bool(close_pending) if not isinstance(close_pending, bool) else close_pending
+    do_close_positions = parse_bool(close_positions) if not isinstance(close_positions, bool) else close_positions
     if level_price is not None and str(level_price).strip():
         normalized_level = normalize_price(real_symbol, parse_positive(level_price, "Level price"))
-    pending_orders = mt5.orders_get(symbol=real_symbol)
-    if pending_orders is None:
-        raise RuntimeError(f"Could not read pending orders: {mt5.last_error()}")
-    for order in pending_orders:
-        order_side = pending_order_side(order)
-        expected_comment = level_comment(order_side, level_index, strategy_mode) if level_index else None
-        if order.magic != MAGIC:
-            continue
-        if side and order_side != side:
-            continue
-        if expected_comment:
-            order_comment_matches = comment_matches(order.comment, order_side, level_index, strategy_mode, include_mode_legacy=True)
-            level_matches = normalized_level is not None and price_matches(order.price_open, normalized_level)
-            if strategy_mode:
-                if not (order_comment_matches and (normalized_level is None or level_matches)):
-                    continue
-            elif not ((order_comment_matches and (normalized_level is None or level_matches)) or level_matches):
-                continue
-        elif normalized_level is not None and not price_matches(order.price_open, normalized_level):
-            continue
-        result = cancel_pending_order(order)
-        closed.append(str(result.order or order.ticket))
-        if level_index or volume:
-            break
 
-    positions = mt5.positions_get(symbol=real_symbol)
-    if positions is None:
-        raise RuntimeError(f"Could not read positions: {mt5.last_error()}")
-    for pos in positions:
-        pos_side = position_side(pos)
-        if side and pos_side != side:
-            continue
-        expected_comment = level_comment(pos_side, level_index, strategy_mode) if level_index else None
-        if expected_comment:
-            position_comment_matches = comment_matches(pos.comment, pos_side, level_index, strategy_mode, include_mode_legacy=True)
-            level_matches = normalized_level is not None and price_matches(pos.price_open, normalized_level)
-            if not (position_comment_matches and (normalized_level is None or level_matches)):
+    if do_close_pending and broker_ticket is None:
+        pending_orders = mt5.orders_get(symbol=real_symbol)
+        if pending_orders is None:
+            raise RuntimeError(f"Could not read pending orders: {mt5.last_error()}")
+        for order in pending_orders:
+            order_side = pending_order_side(order)
+            expected_comment = level_comment(order_side, level_index, strategy_mode) if level_index else None
+            if order.magic != MAGIC:
                 continue
-        elif normalized_level is not None and not price_matches(pos.price_open, normalized_level):
-            continue
-        close_side = "SELL" if pos_side == "BUY" else "BUY"
-        close_volume = normalize_volume(real_symbol, min(float(volume or pos.volume), pos.volume))
-        try:
-            result = send_market_deal(real_symbol, close_side, close_volume, "adaptive-grid-close", pos.ticket)
-        except RuntimeError:
-            remaining = mt5.positions_get(ticket=pos.ticket)
-            if remaining is not None and len(remaining) == 0:
-                closed.append(str(pos.ticket))
-                if volume:
-                    break
+            if side and order_side != side:
                 continue
-            raise
-        closed.append(str(result.order))
-        if volume:
-            break
+            if expected_comment:
+                order_comment_matches = comment_matches(order.comment, order_side, level_index, strategy_mode, include_mode_legacy=True)
+                level_matches = normalized_level is not None and price_matches(order.price_open, normalized_level)
+                if strategy_mode:
+                    if not (order_comment_matches and (normalized_level is None or level_matches)):
+                        continue
+                elif not ((order_comment_matches and (normalized_level is None or level_matches)) or level_matches):
+                    continue
+            elif normalized_level is not None and not price_matches(order.price_open, normalized_level):
+                continue
+            result = cancel_pending_order(order)
+            closed.append(str(result.order or order.ticket))
+            if level_index or volume:
+                break
+
+    if do_close_positions:
+        positions = mt5.positions_get(symbol=real_symbol)
+        if positions is None:
+            raise RuntimeError(f"Could not read positions: {mt5.last_error()}")
+        for pos in positions:
+            if pos.magic != MAGIC:
+                continue
+            if broker_ticket is not None and str(pos.ticket) != broker_ticket and str(getattr(pos, "identifier", "")) != broker_ticket:
+                continue
+            pos_side = position_side(pos)
+            if side and pos_side != side:
+                continue
+            if broker_ticket is None:
+                expected_comment = level_comment(pos_side, level_index, strategy_mode) if level_index else None
+                if expected_comment:
+                    position_comment_matches = comment_matches(pos.comment, pos_side, level_index, strategy_mode, include_mode_legacy=True)
+                    level_matches = normalized_level is not None and price_matches(pos.price_open, normalized_level)
+                    if not (position_comment_matches and (normalized_level is None or level_matches)):
+                        continue
+                elif normalized_level is not None and not price_matches(pos.price_open, normalized_level):
+                    continue
+            close_side = "SELL" if pos_side == "BUY" else "BUY"
+            close_volume = normalize_volume(real_symbol, min(float(volume or pos.volume), pos.volume))
+            try:
+                result = send_market_deal(real_symbol, close_side, close_volume, "adaptive-grid-close", pos.ticket)
+            except RuntimeError:
+                remaining = mt5.positions_get(ticket=pos.ticket)
+                if remaining is not None and len(remaining) == 0:
+                    closed.append(str(pos.ticket))
+                    if volume or broker_ticket is not None:
+                        break
+                    continue
+                raise
+            closed.append(str(result.order))
+            if volume or broker_ticket is not None:
+                break
     return {"ok": True, "brokerOrderId": ",".join(closed), "symbol": real_symbol}
 
 
@@ -896,7 +922,10 @@ def dispatch(args):
             args[3] if len(args) > 3 else None,
             args[4] if len(args) > 4 else None,
             args[5] if len(args) > 5 else None,
-            args[6] if len(args) > 6 else None
+            args[6] if len(args) > 6 else None,
+            args[7] if len(args) > 7 else True,
+            args[8] if len(args) > 8 else True,
+            args[9] if len(args) > 9 else None,
         )
     if cmd == "cancel_pending_ticket":
         return cancel_pending_ticket(args[1], args[2])
