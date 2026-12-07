@@ -128,8 +128,23 @@ function Ensure-Mt5PythonPackage {
   }
 
   $python = if (Test-CommandAvailable "python") { "python" } else { throw "Python is required for the MT5 worker but was not found." }
-  & $python -c "import MetaTrader5" 2>$null
-  if ($LASTEXITCODE -ne 0) {
+
+  # Probe without a Python traceback on stderr. With $ErrorActionPreference=Stop,
+  # a failed `import MetaTrader5` otherwise becomes a terminating NativeCommandError
+  # and never reaches the pip install branch.
+  $mt5Ok = $false
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $python -c "import sys; import importlib.util; sys.exit(0 if importlib.util.find_spec('MetaTrader5') is not None else 1)" 1>$null 2>$null
+    $mt5Ok = ($LASTEXITCODE -eq 0)
+  } catch {
+    $mt5Ok = $false
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
+
+  if (-not $mt5Ok) {
     Invoke-RequiredCommand -FilePath $python -Arguments @("-m", "pip", "install", "MetaTrader5") -Description "Installing missing MetaTrader5 Python package..."
   }
 }
