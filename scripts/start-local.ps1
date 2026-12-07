@@ -222,6 +222,13 @@ function Ensure-ProjectBuild {
     return
   }
 
+  # Deleted/renamed routes leave stale typed-route stubs under .next/types and break tsc.
+  $nextDir = Join-Path $root ".next"
+  if (Test-Path -LiteralPath $nextDir) {
+    Write-Host "Clearing stale Next.js build cache..." -ForegroundColor Cyan
+    Remove-Item -LiteralPath $nextDir -Recurse -Force -ErrorAction Stop
+  }
+
   Invoke-RequiredCommand -FilePath "npm.cmd" -Arguments @("run", "typecheck") -Description "Checking TypeScript..."
   Invoke-RequiredCommand -FilePath "npm.cmd" -Arguments @("test", "--", "--test-concurrency=1") -Description "Running automated tests..."
   Invoke-RequiredCommand -FilePath "npm.cmd" -Arguments @("run", "build") -Description "Creating production build..."
