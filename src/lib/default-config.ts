@@ -15,6 +15,7 @@ export const defaultConfig: StrategyConfig = {
   individualTakeProfit: 1,
   basketTakeProfit: 50,
   trailingBasketTakeProfit: 0,
+  dailyTakeProfit: 0,
   stopLoss: 0,
   basketStopLoss: 100,
   dailyDrawdown: 5,

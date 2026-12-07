@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { adminUnauthorized, isAdminAuthenticated } from "@/lib/auth";
 import { resolveSessionAdaptiveMarket } from "@/lib/adaptive-market";
 import { store } from "@/server/db";
 import { Mt5Adapter } from "@/server/mt5-adapter";
@@ -11,7 +10,6 @@ export const dynamic = "force-dynamic";
 const adapter = new Mt5Adapter();
 
 export async function POST(request: Request) {
-  if (!isAdminAuthenticated(request)) return adminUnauthorized();
   const body = (await request.json()) as { enabled?: boolean; action?: "close-all" };
   if (typeof body.enabled === "boolean") {
     if (body.enabled) {
@@ -25,10 +23,12 @@ export async function POST(request: Request) {
       store.setTick(tick);
       store.setMarket(market);
       store.setEntryGate(createEntryStartGate(config, market, tick));
+      store.clearMt5UnhealthyPause();
       store.setEnabled(true);
     } else {
       const config = store.getConfig();
       const settings = store.getSettings();
+      store.clearMt5UnhealthyPause();
       store.setEnabled(false);
       store.setEntryGate(null);
       await clearMt5OrdersForSymbol({
@@ -49,6 +49,7 @@ export async function POST(request: Request) {
       closeLivePositions: true,
       eventType: "MANUAL_CLOSE_ALL_REQUESTED"
     });
+    store.clearMt5UnhealthyPause();
     store.setEntryGate(null);
     store.setEnabled(false);
   }

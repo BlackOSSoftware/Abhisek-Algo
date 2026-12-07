@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { AuthGate } from "@/components/trader/auth-gate";
 import { SnapshotProvider } from "@/components/trader/snapshot-provider";
 import { ThemeProvider } from "@/components/trader/theme-provider";
 import "./globals.css";
@@ -14,9 +13,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="en">
       <body>
         <ThemeProvider>
-          <AuthGate>
-            <SnapshotProvider>{children}</SnapshotProvider>
-          </AuthGate>
+          <SnapshotProvider>{children}</SnapshotProvider>
         </ThemeProvider>
       </body>
     </html>

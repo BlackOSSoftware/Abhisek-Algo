@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { adminUnauthorized, isAdminAuthenticated } from "@/lib/auth";
 import { settingsSchema } from "@/lib/validators";
 import { store } from "@/server/db";
 import { Mt5Adapter } from "@/server/mt5-adapter";
@@ -9,13 +8,11 @@ export const dynamic = "force-dynamic";
 
 const adapter = new Mt5Adapter();
 
-export async function GET(request: Request) {
-  if (!isAdminAuthenticated(request)) return adminUnauthorized();
+export async function GET() {
   return NextResponse.json({ ok: true, settings: store.getSettings() });
 }
 
 export async function PUT(request: Request) {
-  if (!isAdminAuthenticated(request)) return adminUnauthorized();
   const body = await request.json();
   const parsed = settingsSchema.safeParse(body);
   if (!parsed.success) {

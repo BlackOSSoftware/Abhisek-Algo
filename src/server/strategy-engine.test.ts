@@ -170,10 +170,49 @@ function pending(side: Side, levelIndex: number, levelPrice: number): Position {
 
 for (const side of ["BUY", "SELL"] as const) {
   test(`${side} percentage TP uses each filled entry price`, () => {
-    const config = { ...testConfig(side === "BUY" ? "buy" : "sell"), takeProfitType: "percentage" as const, individualTakeProfit: 2 };
+    const config = {
+      ...testConfig(side === "BUY" ? "buy" : "sell"),
+      takeProfitType: "percentage" as const,
+      individualTakeProfit: 2,
+      // Keep hard SL away from the TP probe prices so CLOSE_ALL does not mask leg TP.
+      stopLoss: side === "BUY" ? 1 : 10000
+    };
     const position = { ...pending(side, 1, 99), status: "OPEN" as const, entryPrice: 200 };
     const closes = (price: number) => evaluateStrategy({ config, market: testMarket(), tick: tickAt(price), positions: [position], account, enabled: true, now }).intents.some(i => i.action === "CLOSE");
     assert.equal(closes(side === "BUY" ? 203 : 197), false);
     assert.equal(closes(side === "BUY" ? 204 : 196), true);
   });
 }
+
+test("daily take profit clears basket and locks the day without per-leg closes", () => {
+  const config = { ...testConfig("sell"), dailyTakeProfit: 50, individualTakeProfit: 5, forceExitEnabled: false, enableSpreadFilter: false };
+  const position = { ...pending("SELL", 1, 105), status: "OPEN" as const, entryPrice: 105 };
+  const result = evaluateStrategy({
+    config,
+    market: testMarket(),
+    tick: tickAt(100),
+    positions: [position],
+    account: { ...account, floatingPnl: 52, dailyRealizedPnl: 0 },
+    enabled: true,
+    now
+  });
+  assert.equal(result.intents.some((intent) => intent.action === "CLOSE_ALL" && intent.reason === "Daily take profit reached"), true);
+  assert.equal(result.intents.some((intent) => intent.action === "DISABLE_DAY"), true);
+  assert.equal(result.intents.some((intent) => intent.action === "CLOSE"), false);
+  assert.equal(result.intents.some((intent) => intent.action === "OPEN"), false);
+});
+
+test("daily take profit stays idle below target", () => {
+  const config = { ...testConfig("sell"), dailyTakeProfit: 50, forceExitEnabled: false, enableSpreadFilter: false };
+  const result = evaluateStrategy({
+    config,
+    market: testMarket(),
+    tick: tickAt(100),
+    positions: [],
+    account: { ...account, floatingPnl: 20, dailyRealizedPnl: 10 },
+    enabled: true,
+    now
+  });
+  assert.equal(result.intents.some((intent) => intent.reason === "Daily take profit reached"), false);
+  assert.equal(result.intents.some((intent) => intent.action === "DISABLE_DAY"), false);
+});

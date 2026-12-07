@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { adminUnauthorized, isAdminAuthenticated } from "@/lib/auth";
 import { secondsUntil, isPast, isTimeBetween } from "@/lib/time";
 import { store } from "@/server/db";
 import { isEntrySideReady, recentBreakoutMessage, resolveAdaptiveMarket } from "@/lib/adaptive-market";
@@ -12,7 +11,6 @@ const maxTickAgeMs = positiveMs(process.env.MAX_TICK_AGE_SECONDS, 10_000);
 const maxBrokerAgeMs = positiveMs(process.env.MAX_BROKER_SNAPSHOT_AGE_SECONDS, 15_000);
 
 export async function GET(request: Request) {
-  if (!isAdminAuthenticated(request)) return adminUnauthorized();
   const view = new URL(request.url).searchParams.get("view");
   const full = view !== "config" && view !== "settings";
   const config = store.getConfig();
@@ -28,6 +26,10 @@ export async function GET(request: Request) {
   const now = new Date();
   const broker = store.getBrokerSnapshot();
   const health = getLiveHealth(tickUpdatedAt, broker?.updatedAt, broker?.error);
+  const mt5Pause = store.getMt5UnhealthyPause();
+  const disabledMessage = mt5Pause.active
+    ? `Paused for MT5 issues (auto-resume when healthy): ${mt5Pause.message ?? "bridge unhealthy"}`
+    : "Trading disabled";
   const snapshot = {
     config,
     market,
@@ -51,7 +53,7 @@ export async function GET(request: Request) {
       tickAgeSeconds: health.tickAgeSeconds,
       canEnter: health.live && entryReady && settings.tickExecutionEnabled && enabled && isTimeBetween(config.tradingStartTime, config.tradingEndTime, now) && !isPast(config.entryCutoffTime, now),
       forceExitCountdownSeconds: secondsUntil(config.forceExitTime, now),
-      message: health.issue ?? (!enabled ? "Trading disabled" : !entryReady ? recentBreakoutMessage(market, config.direction === "sell" ? "SELL" : "BUY") : settings.tickExecutionEnabled ? "MT5 order sync enabled" : "MT5 order sync disabled")
+      message: health.issue ?? (!enabled ? disabledMessage : !entryReady ? recentBreakoutMessage(market, config.direction === "sell" ? "SELL" : "BUY") : settings.tickExecutionEnabled ? "MT5 order sync enabled" : "MT5 order sync disabled")
     }
   };
   return NextResponse.json(snapshot, {

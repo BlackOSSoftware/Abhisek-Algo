@@ -39,6 +39,12 @@ export function evaluateStrategy(input: {
   if (config.enableSpreadFilter && spread > config.maxSpread) warnings.push("Spread filter active");
 
   const floatingPnl = estimatePnl(open, price);
+  // Day P/L uses broker USD (realized today + floating), not point*lot estimates.
+  const dayProfitUsd = input.account.dailyRealizedPnl + input.account.floatingPnl;
+  if (input.enabled && config.dailyTakeProfit > 0 && dayProfitUsd >= config.dailyTakeProfit) {
+    intents.push(closeAll(config, "Daily take profit reached"));
+    intents.push({ idempotencyKey: `${day}:${config.symbol}:disable-day`, symbol: config.symbol, action: "DISABLE_DAY", reason: "Daily take profit lock" });
+  }
   if (input.enabled && config.basketTakeProfit > 0 && floatingPnl >= config.basketTakeProfit) {
     intents.push(closeAll(config, "Basket take profit reached"));
   }
@@ -52,7 +58,7 @@ export function evaluateStrategy(input: {
   }
   if (input.enabled && config.dailyDrawdown > 0 && input.account.balance > 0) {
     const lossLimit = (input.account.balance * config.dailyDrawdown) / 100;
-    if (input.account.dailyRealizedPnl + floatingPnl <= -lossLimit) {
+    if (dayProfitUsd <= -lossLimit) {
       intents.push(closeAll(config, "Daily drawdown limit reached"));
       intents.push({ idempotencyKey: `${day}:${config.symbol}:disable-day`, symbol: config.symbol, action: "DISABLE_DAY", reason: "Daily drawdown lock" });
     }
@@ -62,10 +68,12 @@ export function evaluateStrategy(input: {
     intents.push(closeAll(config, "Force exit time reached"));
   }
 
-  for (const p of open) {
-    const tp = takeProfitDistance(config, p.entryPrice);
-    if (p.side === "BUY" && price >= p.entryPrice + tp) intents.push(closeOne(config, p, price, "Buy leg take profit"));
-    if (p.side === "SELL" && price <= p.entryPrice - tp) intents.push(closeOne(config, p, price, "Sell leg take profit"));
+  if (intents.every((intent) => intent.action !== "CLOSE_ALL")) {
+    for (const p of open) {
+      const tp = takeProfitDistance(config, p.entryPrice);
+      if (p.side === "BUY" && price >= p.entryPrice + tp) intents.push(closeOne(config, p, price, "Buy leg take profit"));
+      if (p.side === "SELL" && price <= p.entryPrice - tp) intents.push(closeOne(config, p, price, "Sell leg take profit"));
+    }
   }
 
   if (canEnter && !(config.enableSpreadFilter && spread > config.maxSpread) && intents.every((i) => i.action !== "CLOSE_ALL")) {

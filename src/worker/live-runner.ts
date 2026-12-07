@@ -7,6 +7,7 @@ import { withLock } from "@/server/locks";
 import { Mt5Adapter } from "@/server/mt5-adapter";
 import { matchesBrokerPending, matchesBrokerPosition } from "@/server/broker-matching";
 import { rotateLogFiles } from "@/server/maintenance";
+import { clearMt5OrdersForSymbol } from "@/server/order-clear";
 import { shouldCancelPendingOnAdaptiveSync } from "@/server/pending-sync";
 import { createEntryStartGate, evaluateStrategy, releaseRecoveredEntryLocks } from "@/server/strategy-engine";
 import { isEntrySideReady, resolveSessionAdaptiveMarket } from "@/lib/adaptive-market";
@@ -23,6 +24,7 @@ let browserCheckPending = false;
 let lastBrowserCheckAt = 0;
 let lastTickExecutionSkippedAt = 0;
 let consecutiveWorkerFailures = 0;
+const pauseAfterFailures = Math.max(1, Number(process.env.WORKER_PAUSE_AFTER_FAILURES ?? 5));
 const browserRequired = process.env.TRADER_BROWSER_REQUIRED === "true";
 const browserProfileDir = process.env.TRADER_BROWSER_PROFILE_DIR;
 const browserGraceMs = Number(process.env.TRADER_BROWSER_GRACE_SECONDS ?? 180) * 1000;
@@ -108,6 +110,7 @@ async function loop() {
       await executeIntent(stampedIntent, tick.last);
     }
     consecutiveWorkerFailures = 0;
+    maybeResumeAfterMt5Recovery();
   } catch (error) {
     consecutiveWorkerFailures += 1;
     const message = error instanceof Error ? error.message : String(error);
@@ -117,11 +120,13 @@ async function loop() {
       pendingOrders: broker.pendingOrders,
       error: message
     });
-    store.event("WORKER_ERROR", { message, consecutiveWorkerFailures });
-    if (store.getEnabled()) {
+    store.event("WORKER_ERROR", { message, consecutiveWorkerFailures, pauseAfterFailures });
+    // Transient MT5/bridge blips must not kill the engine on the first failure.
+    if (store.getEnabled() && consecutiveWorkerFailures >= pauseAfterFailures) {
+      store.setMt5UnhealthyPause(message, consecutiveWorkerFailures);
       store.setEnabled(false);
       store.setEntryGate(null);
-      store.event("TRADING_PAUSED_MT5_UNHEALTHY", { message, consecutiveWorkerFailures });
+      store.event("TRADING_PAUSED_MT5_UNHEALTHY", { message, consecutiveWorkerFailures, pauseAfterFailures });
     }
   } finally {
     runMaintenance();
@@ -437,24 +442,23 @@ async function executeIntent(intent: TradeIntent, marketPrice: number) {
         store.event("ORDER_CLOSED", intent);
       }
       if (intent.action === "CLOSE_ALL") {
-        const positions = store.listPositions("OPEN").filter((position) => position.symbol === intent.symbol && positionMatchesMode(position, settings.adaptiveHighLowMode));
-        const brokerOrderIds: string[] = [];
-        for (const position of positions) {
-          await refreshLiveDuringBatch(config.symbol);
-          const result = await closeTrackedPosition(position);
-          if (!result.ok) throw new Error(result.error ?? "Broker rejected close all");
-          if (result.brokerOrderId) brokerOrderIds.push(result.brokerOrderId);
-          const pnl = (position.side === "BUY" ? marketPrice - position.entryPrice : position.entryPrice - marketPrice) * position.volume;
-          store.closePosition(position.id, marketPrice, pnl);
-          store.releaseOpenLevel(position.symbol, position.side, position.levelIndex, position.levelPrice, position.strategyMode);
-        }
-        store.completeIntent(intent.idempotencyKey, brokerOrderIds.join(",") || undefined);
+        // One bridge clear: cancel all strategy pendings and close all live positions together.
+        await clearMt5OrdersForSymbol({
+          adapter,
+          symbol: intent.symbol,
+          clearPendingOrders: true,
+          closeLivePositions: true,
+          eventType: "STRATEGY_CLEAR_ALL"
+        });
+        store.completeIntent(intent.idempotencyKey);
         store.event("ALL_CLOSED", intent);
       }
       if (intent.action === "DISABLE_DAY") {
+        store.clearMt5UnhealthyPause();
         store.setEnabled(false);
         store.setEntryGate(null);
         store.completeIntent(intent.idempotencyKey);
+        store.event("TRADING_DISABLED_FOR_DAY", intent);
       }
     } catch (error) {
       if (reservedOpenLevel && !brokerAcceptedOpen) {
@@ -480,6 +484,22 @@ function assertUsableTick(tick: Tick) {
   if (tick.bid <= 0 || tick.ask <= 0 || tick.last <= 0) {
     throw new Error("MT5 returned an empty quote");
   }
+}
+
+function maybeResumeAfterMt5Recovery() {
+  const pause = store.getMt5UnhealthyPause();
+  if (!pause.active || store.getEnabled()) {
+    if (pause.active && store.getEnabled()) store.clearMt5UnhealthyPause();
+    return;
+  }
+  // Only auto-resume pauses caused by MT5/bridge unhealthy — never daily TP / manual Off.
+  store.clearMt5UnhealthyPause();
+  store.setEnabled(true);
+  store.event("TRADING_RESUMED_MT5_HEALTHY", {
+    message: pause.message,
+    pausedAt: pause.at,
+    failures: pause.failures
+  });
 }
 
 function shouldStopWithLauncher() {
@@ -531,6 +551,7 @@ Write-Output "closed"
 
 function stopWorker(message: string) {
   try {
+    store.clearMt5UnhealthyPause();
     if (store.getEnabled()) {
       store.setEnabled(false);
       store.setEntryGate(null);

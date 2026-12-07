@@ -119,6 +119,16 @@ class DuplicateProtectionTests(unittest.TestCase):
         self.assertEqual(result["brokerOrderId"], "")
         fake_mt5.order_send.assert_not_called()
 
+    def test_daily_realized_pnl_sums_strategy_deals_for_ist_day(self):
+        fake_mt5.DEAL_TYPE_BALANCE = 2
+        fake_mt5.history_deals_get = Mock(return_value=[
+            SimpleNamespace(magic=bridge.MAGIC, type=0, profit=5.0, swap=0.0, commission=0.0),
+            SimpleNamespace(magic=bridge.MAGIC, type=0, profit=-0.34, swap=0.0, commission=0.0),
+            SimpleNamespace(magic=bridge.MAGIC, type=2, profit=100000.0, swap=0.0, commission=0.0),
+            SimpleNamespace(magic=999, type=0, profit=9.0, swap=0.0, commission=0.0),
+        ])
+        self.assertAlmostEqual(bridge.daily_realized_pnl(), 4.66)
+
     def test_ticket_close_does_not_cancel_same_level_reentry_pending(self):
         pending = SimpleNamespace(ticket=111, symbol="GOLD.i#", magic=bridge.MAGIC,
                                   type=fake_mt5.ORDER_TYPE_BUY_LIMIT + 1, comment="ag-a-S-19",

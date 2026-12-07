@@ -217,6 +217,14 @@ export default function StrategyPage() {
                     </div>
                     {config.takeProfitType === "percentage" && <p className="mt-1 text-xs text-muted">Percentage of each leg's entry price.</p>}
                   </div>
+                  <div className="mt-3">
+                    <label className="text-sm font-bold text-muted">All Day Profit</label>
+                    <div className="relative mt-1">
+                      <NumericInput value={config.dailyTakeProfit} onChange={(value) => patchConfig({ dailyTakeProfit: value })} invalid={config.dailyTakeProfit < 0} className="h-10 rounded-lg pr-12" />
+                      <span className="pointer-events-none absolute right-3 top-2.5 text-xs font-bold uppercase text-muted">USD</span>
+                    </div>
+                    <p className="mt-1 text-xs text-muted">0 = off. Hits target → clear pending + live together, then stop new trades for the day.</p>
+                  </div>
                 </ControlGroup>
 
                 <ControlGroup title="Force Exit">

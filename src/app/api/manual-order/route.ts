@@ -1,7 +1,6 @@
 import { brokerTakeProfit } from "@/lib/take-profit";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import { adminUnauthorized, isAdminAuthenticated } from "@/lib/auth";
 import { todayKey } from "@/lib/time";
 import type { Position, Side } from "@/lib/types";
 import { store } from "@/server/db";
@@ -14,7 +13,6 @@ export const dynamic = "force-dynamic";
 const adapter = new Mt5Adapter();
 
 export async function POST(request: Request) {
-  if (!isAdminAuthenticated(request)) return adminUnauthorized();
   const body = (await request.json()) as {
     action?: "place" | "unplace";
     symbol?: string;
@@ -132,7 +130,11 @@ export async function POST(request: Request) {
       reason: "Manual unplace from trade level chart"
     });
 
-    const broker = await adapter.close(symbol, side, open.volume, levelIndex, open.levelPrice, open.strategyMode ?? settings.adaptiveHighLowMode);
+    const broker = await adapter.close(symbol, side, open.volume, levelIndex, open.levelPrice, open.strategyMode ?? settings.adaptiveHighLowMode, {
+      closePending: false,
+      closePositions: true,
+      brokerTicket: open.brokerOrderId
+    });
     if (!broker.ok) throw new Error(broker.error ?? "Manual close rejected");
     const tick = store.getTick();
     const closePrice = tick?.last ?? open.entryPrice;

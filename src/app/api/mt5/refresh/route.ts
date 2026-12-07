@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { isAdminAuthenticated, adminUnauthorized } from "@/lib/auth";
 import { resolveSessionAdaptiveMarket } from "@/lib/adaptive-market";
 import { Mt5Adapter } from "@/server/mt5-adapter";
 import { store } from "@/server/db";
@@ -8,9 +7,7 @@ export const dynamic = "force-dynamic";
 
 const adapter = new Mt5Adapter();
 
-export async function POST(request: Request) {
-  if (!isAdminAuthenticated(request)) return adminUnauthorized();
-
+export async function POST() {
   const config = store.getConfig();
   const settings = store.getSettings();
 

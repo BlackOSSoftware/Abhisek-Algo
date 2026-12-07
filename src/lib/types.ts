@@ -24,6 +24,7 @@ export interface StrategyConfig {
   individualTakeProfit: number;
   basketTakeProfit: number;
   trailingBasketTakeProfit: number;
+  dailyTakeProfit: number;
   stopLoss: number;
   basketStopLoss: number;
   dailyDrawdown: number;

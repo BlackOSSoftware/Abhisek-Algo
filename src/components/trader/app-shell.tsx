@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Activity, AlertTriangle, Gauge, LayoutDashboard, LogOut, Moon, Power, RefreshCw, Settings, Settings2, Sun, WalletCards, X } from "lucide-react";
+import { Activity, AlertTriangle, Gauge, LayoutDashboard, Moon, Power, RefreshCw, Settings, Settings2, Sun, WalletCards, X } from "lucide-react";
 import { cn } from "@/components/ui";
 import { money } from "./format";
 import type { Snapshot } from "./types";
@@ -42,16 +42,6 @@ export function AppShell({
         window.alert(data.error ?? "Trading could not be updated");
       }
       await onRefresh?.();
-    } finally {
-      setBusyLabel(null);
-    }
-  }
-
-  async function logout() {
-    setBusyLabel("Logging out");
-    try {
-      await fetch("/api/auth/logout", { method: "POST" });
-      window.location.reload();
     } finally {
       setBusyLabel(null);
     }
@@ -125,13 +115,6 @@ export function AppShell({
                 <Moon size={14} /> Dark
               </button>
             </div>
-            <button
-              type="button"
-              className={cn("mb-3 flex h-9 w-full items-center justify-center gap-2 rounded-md border text-xs font-bold", theme === "dark" ? "border-zinc-700 bg-black text-zinc-300 hover:bg-zinc-900" : "border-white/20 bg-white/10 text-slate-200 hover:bg-white/15")}
-              onClick={logout}
-            >
-              <LogOut size={14} /> Logout
-            </button>
             <div className={cn("rounded-lg p-3 text-sm", theme === "dark" ? "border border-zinc-800 bg-zinc-950" : "bg-white/10")}>
               <div className="flex items-center justify-between">
                 <span className="text-slate-300">Engine</span>
@@ -172,9 +155,6 @@ export function AppShell({
                   </button>
                   <button type="button" className="btn-danger h-9 min-w-0 gap-1 px-1.5 text-[11px] sm:h-10 sm:gap-2 sm:px-3 sm:text-sm" onClick={() => toggleTrading(false)} disabled={Boolean(busyLabel)}>
                     {busyLabel === "Disabling engine" ? <Loader /> : <X size={16} />} Disable
-                  </button>
-                  <button type="button" className="btn-secondary col-span-3 h-9 min-w-0 gap-1 px-1.5 text-[11px] sm:h-10 sm:gap-2 sm:px-3 sm:text-sm lg:col-span-1" onClick={logout}>
-                    <LogOut size={16} /> Logout
                   </button>
               </div>
             </div>

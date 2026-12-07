@@ -1,12 +1,15 @@
 "use client";
 
-import { Save, Settings as SettingsIcon, Trash2 } from "lucide-react";
+import { FileText, RefreshCw, Save, Settings as SettingsIcon, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/trader/app-shell";
 import { SectionCard } from "@/components/trader/cards";
 import { cn } from "@/components/ui";
 import { useSnapshot } from "@/components/trader/use-snapshot";
 import type { AppSettings } from "@/lib/types";
+
+type LogKind = "errors" | "trades" | "all";
+type LogRow = { id: number; type: string; payload: string; created_at: string };
 
 export default function SettingsPage() {
   const { snapshot, reload } = useSnapshot();
@@ -16,6 +19,11 @@ export default function SettingsPage() {
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [cleanMessage, setCleanMessage] = useState("");
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [logKind, setLogKind] = useState<LogKind>("errors");
+  const [logs, setLogs] = useState<LogRow[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsMeta, setLogsMeta] = useState("");
 
   useEffect(() => {
     if (snapshot?.settings && !dirty) setSettings(snapshot.settings);
@@ -66,6 +74,33 @@ export default function SettingsPage() {
       setCleanMessage("Clean failed. Please try again after stopping the launcher.");
     }
     setCleaning(false);
+  }
+
+  async function loadLogs(kind: LogKind = logKind) {
+    setLogsLoading(true);
+    try {
+      const response = await fetch(`/api/logs?kind=${kind}&limit=150`, { cache: "no-store" });
+      if (!response.ok) {
+        setLogsMeta("Could not load logs.");
+        setLogs([]);
+        return;
+      }
+      const result = (await response.json()) as {
+        logs?: LogRow[];
+        enabled?: boolean;
+        mt5UnhealthyPause?: { active?: boolean; message?: string };
+      };
+      setLogs(result.logs ?? []);
+      const pause = result.mt5UnhealthyPause?.active ? ` | MT5 pause: ${result.mt5UnhealthyPause.message ?? "active"}` : "";
+      setLogsMeta(`Engine ${result.enabled ? "ON" : "OFF"}${pause} | ${result.logs?.length ?? 0} rows`);
+    } finally {
+      setLogsLoading(false);
+    }
+  }
+
+  async function openLogs() {
+    setLogsOpen(true);
+    await loadLogs(logKind);
   }
 
   const value = settings ?? snapshot?.settings;
@@ -139,6 +174,28 @@ export default function SettingsPage() {
           </div>
         </SectionCard>
 
+        <SectionCard title="Logs" subtitle="Errors and trades stay longer. Noise logs auto-clear. Open anytime to verify what the system did.">
+          <div className="flex flex-col gap-3 rounded-lg border border-line bg-white p-4 sm:flex-row sm:items-center">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-blue-200 bg-blue-50 text-blue-700">
+              <FileText size={18} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-bold text-ink">System activity log</div>
+              <div className="text-xs font-semibold text-muted">
+                Check every worker error, engine pause/resume, and trade place/close. Noise logs auto-clear; errors and trades are kept longer.
+              </div>
+            </div>
+            <button
+              type="button"
+              className="flex h-10 min-w-32 items-center justify-center rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-bold text-blue-700 transition hover:bg-blue-100"
+              onClick={openLogs}
+            >
+              <FileText size={14} className="mr-1" />
+              Open Logs
+            </button>
+          </div>
+        </SectionCard>
+
         <SectionCard title="Database" subtitle="Prepare a clean local database snapshot without changing strategy settings.">
           <div className="flex flex-col gap-3 rounded-lg border border-line bg-white p-4 sm:flex-row sm:items-center">
             <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700">
@@ -163,8 +220,91 @@ export default function SettingsPage() {
           </div>
         </SectionCard>
       </div>
+
+      {logsOpen ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-line bg-white shadow-xl">
+            <div className="flex items-center gap-3 border-b border-line px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-bold text-ink">System Logs</div>
+                <div className="text-xs font-semibold text-muted">{logsMeta || "Errors and trades"}</div>
+              </div>
+              <div className="flex gap-1 rounded-lg border border-line bg-slate-50 p-1">
+                {(["errors", "trades", "all"] as LogKind[]).map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    className={cn(
+                      "rounded-md px-3 py-1.5 text-xs font-bold capitalize",
+                      logKind === kind ? "bg-white text-ink shadow-sm" : "text-muted hover:text-ink"
+                    )}
+                    onClick={() => {
+                      setLogKind(kind);
+                      void loadLogs(kind);
+                    }}
+                  >
+                    {kind}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="grid h-9 w-9 place-items-center rounded-lg border border-line text-muted hover:bg-slate-50"
+                onClick={() => void loadLogs(logKind)}
+                disabled={logsLoading}
+                title="Refresh"
+              >
+                <RefreshCw size={14} className={logsLoading ? "animate-spin" : undefined} />
+              </button>
+              <button
+                type="button"
+                className="grid h-9 w-9 place-items-center rounded-lg border border-line text-muted hover:bg-slate-50"
+                onClick={() => setLogsOpen(false)}
+                title="Close"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto p-3">
+              {logs.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-line p-6 text-center text-sm font-semibold text-muted">
+                  {logsLoading ? "Loading logs..." : "No logs in this filter."}
+                </div>
+              ) : (
+                <div className="grid gap-2">
+                  {logs.map((row) => {
+                    let summary = "";
+                    try {
+                      const payload = JSON.parse(row.payload) as Record<string, unknown>;
+                      summary = String(payload.reason ?? payload.message ?? payload.error ?? "");
+                    } catch {
+                      summary = row.payload.slice(0, 180);
+                    }
+                    return (
+                      <div key={row.id} className="rounded-lg border border-line bg-slate-50 px-3 py-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                          <span className="text-ink">#{row.id}</span>
+                          <span className="rounded bg-white px-2 py-0.5 text-slate-700">{row.type}</span>
+                          <span className="text-muted">{formatLogTime(row.created_at)}</span>
+                        </div>
+                        {summary ? <div className="mt-1 text-xs font-semibold text-slate-700">{summary}</div> : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </AppShell>
   );
+}
+
+function formatLogTime(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: true });
 }
 
 function SettingCheck({ checked, label, text, onChange }: { checked: boolean; label: string; text: string; onChange: (checked: boolean) => void }) {

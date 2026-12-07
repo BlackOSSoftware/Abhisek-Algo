@@ -16,7 +16,38 @@ db.pragma("busy_timeout = 5000");
 
 const MAX_STORED_EVENTS = positiveNumber(process.env.MAX_STORED_EVENTS, 2000);
 const EVENT_RETENTION_HOURS = positiveNumber(process.env.EVENT_RETENTION_HOURS, 24);
+const IMPORTANT_EVENT_RETENTION_HOURS = positiveNumber(process.env.IMPORTANT_EVENT_RETENTION_HOURS, 168);
 let eventWrites = 0;
+
+const ERROR_EVENT_TYPES = new Set([
+  "WORKER_ERROR",
+  "TRADING_PAUSED_MT5_UNHEALTHY",
+  "TRADING_RESUMED_MT5_HEALTHY",
+  "ORDER_INTENT_FAILED",
+  "PENDING_ORDER_ADAPTIVE_SYNC_FAILED",
+  "WORKER_STOPPED_WITH_LAUNCHER"
+]);
+
+const TRADE_EVENT_TYPES = new Set([
+  "ORDER_OPENED",
+  "ORDER_CLOSED",
+  "ALL_CLOSED",
+  "PENDING_ORDER_FILLED",
+  "BROKER_POSITION_RECONCILED_CLOSED",
+  "MANUAL_ORDER_PLACED",
+  "MANUAL_ORDER_UNPLACED",
+  "MT5_CLEARED_ON_DISABLE",
+  "MANUAL_CLOSE_ALL_REQUESTED",
+  "STRATEGY_CLEAR_ALL"
+]);
+
+const IMPORTANT_EVENT_TYPES = new Set([
+  ...ERROR_EVENT_TYPES,
+  ...TRADE_EVENT_TYPES,
+  "TRADING_ENABLED",
+  "TRADING_DISABLED",
+  "TRADING_DISABLED_FOR_DAY"
+]);
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS kv (
@@ -187,6 +218,31 @@ export const store = {
     setJson("enabled", enabled);
     this.event(enabled ? "TRADING_ENABLED" : "TRADING_DISABLED", { enabled });
   },
+  getMt5UnhealthyPause(): { active: boolean; message?: string; at?: string; failures?: number } {
+    return getJson("mt5UnhealthyPause", { active: false });
+  },
+  setMt5UnhealthyPause(message: string, failures: number) {
+    setJson("mt5UnhealthyPause", { active: true, message, failures, at: now() });
+  },
+  clearMt5UnhealthyPause() {
+    setJson("mt5UnhealthyPause", { active: false });
+  },
+  listLogs(kind: "errors" | "trades" | "all" = "all", limit = 100) {
+    const capped = Math.max(1, Math.min(limit, 500));
+    if (kind === "all") {
+      return db.prepare("SELECT id, type, payload, created_at FROM events ORDER BY id DESC LIMIT ?").all(capped) as Array<{
+        id: number;
+        type: string;
+        payload: string;
+        created_at: string;
+      }>;
+    }
+    const types = [...(kind === "errors" ? ERROR_EVENT_TYPES : TRADE_EVENT_TYPES)];
+    const placeholders = types.map(() => "?").join(",");
+    return db
+      .prepare(`SELECT id, type, payload, created_at FROM events WHERE type IN (${placeholders}) ORDER BY id DESC LIMIT ?`)
+      .all(...types, capped) as Array<{ id: number; type: string; payload: string; created_at: string }>;
+  },
   cleanRuntimeState() {
     const clean = db.transaction(() => {
       const counts = {
@@ -200,8 +256,9 @@ export const store = {
       db.prepare("DELETE FROM intents").run();
       db.prepare("DELETE FROM events").run();
       db.prepare("DELETE FROM open_level_reservations").run();
-      db.prepare("DELETE FROM kv WHERE key IN ('market', 'tick', 'account', 'brokerSnapshot', 'entryGate')").run();
+      db.prepare("DELETE FROM kv WHERE key IN ('market', 'tick', 'account', 'brokerSnapshot', 'entryGate', 'mt5UnhealthyPause')").run();
       setJson("enabled", false);
+      setJson("mt5UnhealthyPause", { active: false });
       db.prepare("INSERT INTO events(type, payload, created_at) VALUES(?, ?, ?)").run("DATABASE_RUNTIME_CLEANED", JSON.stringify(counts), now());
       return counts;
     });
@@ -372,7 +429,14 @@ export const store = {
 };
 
 function pruneEvents() {
-  db.prepare("DELETE FROM events WHERE created_at < ?").run(new Date(Date.now() - EVENT_RETENTION_HOURS * 60 * 60 * 1000).toISOString());
+  const noiseCutoff = new Date(Date.now() - EVENT_RETENTION_HOURS * 60 * 60 * 1000).toISOString();
+  const importantCutoff = new Date(Date.now() - IMPORTANT_EVENT_RETENTION_HOURS * 60 * 60 * 1000).toISOString();
+  const importantTypes = [...IMPORTANT_EVENT_TYPES];
+  const placeholders = importantTypes.map(() => "?").join(",");
+
+  // Auto-clear noisy logs quickly; keep errors/trades longer.
+  db.prepare(`DELETE FROM events WHERE created_at < ? AND type NOT IN (${placeholders})`).run(noiseCutoff, ...importantTypes);
+  db.prepare(`DELETE FROM events WHERE created_at < ? AND type IN (${placeholders})`).run(importantCutoff, ...importantTypes);
   db.prepare("DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY id DESC LIMIT ?)").run(MAX_STORED_EVENTS);
 }
 

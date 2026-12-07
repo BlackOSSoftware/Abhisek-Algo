@@ -49,22 +49,32 @@ def ensure_live_enabled():
         raise RuntimeError("LIVE_TRADING_ENABLED must be true before broker orders are sent")
 
 
+# Per-process cache only. Never rewrite strategy config symbol — account/broker
+# changes can rename gold symbols; aliases + fuzzy match keep that safe.
+_last_resolved = {}
+
+
 def symbol_candidates(symbol):
     aliases = [s.strip() for s in os.getenv("MT5_SYMBOL_ALIASES", "GOLD.i#,GAUUSD.i#,XAUUSD,XAUUSDm,XAUUSD.,GOLDm").split(",") if s.strip()]
-    values = [symbol] + aliases
+    cached = _last_resolved.get(symbol)
+    values = ([cached] if cached else []) + [symbol] + aliases
     seen = set()
-    return [s for s in values if not (s in seen or seen.add(s))]
+    return [s for s in values if s and not (s in seen or seen.add(s))]
 
 
 def resolve_symbol(symbol):
+    tried = []
     for candidate in symbol_candidates(symbol):
+        tried.append(candidate)
         info = mt5.symbol_info(candidate)
         if info:
             if not info.visible:
                 mt5.symbol_select(candidate, True)
+            _last_resolved[symbol] = candidate
             return candidate
 
     all_symbols = mt5.symbols_get()
+    symbol_count = len(all_symbols or [])
     needle = symbol.upper().replace(".", "").replace("#", "")
     for item in all_symbols or []:
         compact = item.name.upper().replace(".", "").replace("#", "")
@@ -76,8 +86,17 @@ def resolve_symbol(symbol):
         )
         if compact == needle or is_gold_cfd:
             mt5.symbol_select(item.name, True)
+            _last_resolved[symbol] = item.name
             return item.name
-    raise RuntimeError(f"Symbol not found in MT5 Market Watch: {symbol}")
+
+    tried_text = ", ".join(tried) if tried else "(none)"
+    if symbol_count == 0:
+        raise RuntimeError(
+            f"Symbol resolve failed for '{symbol}'. MT5 returned 0 symbols (terminal disconnected/not ready?). Tried: {tried_text}"
+        )
+    raise RuntimeError(
+        f"Symbol resolve failed for '{symbol}'. Tried: {tried_text}. MT5 has {symbol_count} symbols — add gold symbol to Market Watch or check login."
+    )
 
 
 def filling_mode(symbol):
@@ -212,8 +231,33 @@ def account():
         "balance": info.balance,
         "equity": info.equity,
         "floatingPnl": info.profit,
-        "dailyRealizedPnl": 0
+        "dailyRealizedPnl": daily_realized_pnl()
     }
+
+
+def daily_realized_pnl():
+    """Sum today's closed deal P/L for this strategy magic (IST trading day)."""
+    _day, start_utc, now_utc = ist_day_bounds()
+    deals = mt5.history_deals_get(start_utc, now_utc)
+    if deals is None:
+        return 0.0
+    skip_types = {
+        getattr(mt5, "DEAL_TYPE_BALANCE", 2),
+        getattr(mt5, "DEAL_TYPE_CREDIT", 3),
+        getattr(mt5, "DEAL_TYPE_CHARGE", 4),
+        getattr(mt5, "DEAL_TYPE_CORRECTION", 5),
+        getattr(mt5, "DEAL_TYPE_BONUS", 6),
+    }
+    total = 0.0
+    for deal in deals:
+        if getattr(deal, "magic", 0) != MAGIC:
+            continue
+        if getattr(deal, "type", None) in skip_types:
+            continue
+        total += float(getattr(deal, "profit", 0) or 0)
+        total += float(getattr(deal, "swap", 0) or 0)
+        total += float(getattr(deal, "commission", 0) or 0)
+    return total
 
 
 def ist_day_bounds():

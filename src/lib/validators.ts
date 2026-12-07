@@ -23,6 +23,7 @@ export const configSchema = z.object({
   individualTakeProfit: z.coerce.number().positive(),
   basketTakeProfit: z.coerce.number().min(0),
   trailingBasketTakeProfit: z.coerce.number().min(0),
+  dailyTakeProfit: z.coerce.number().min(0).default(0),
   stopLoss: z.coerce.number().positive(),
   basketStopLoss: z.coerce.number().min(0),
   dailyDrawdown: z.coerce.number().min(0).max(100),
