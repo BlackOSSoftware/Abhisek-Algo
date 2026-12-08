@@ -504,10 +504,10 @@ def position_side(position):
 
 
 def cancel_pending_order(order):
-    # Always cancel by ticket using the order's own broker symbol — never a resolved alias.
+    # Ticket-only first (fast). Then retry with the order's own broker symbol.
     ticket = int(order.ticket)
     order_symbol = str(getattr(order, "symbol", "") or "")
-    attempts = []
+    attempts = [{"action": mt5.TRADE_ACTION_REMOVE, "order": ticket}]
     if order_symbol:
         attempts.append({
             "action": mt5.TRADE_ACTION_REMOVE,
@@ -516,7 +516,6 @@ def cancel_pending_order(order):
             "magic": MAGIC,
             "comment": "adaptive-grid-cancel",
         })
-    attempts.append({"action": mt5.TRADE_ACTION_REMOVE, "order": ticket})
 
     last = None
     for request in attempts:
@@ -524,6 +523,17 @@ def cancel_pending_order(order):
         last = result
         if result is not None and result.retcode == mt5.TRADE_RETCODE_DONE:
             return result
+        # Already gone / filled / cancelled — treat as success for bulk clear.
+        if result is not None and result.retcode in {
+            getattr(mt5, "TRADE_RETCODE_INVALID", -1),
+            getattr(mt5, "TRADE_RETCODE_DONE_PARTIAL", -1),
+        }:
+            remaining = mt5.orders_get(ticket=ticket)
+            if remaining is None or len(remaining) == 0:
+                return result
+    remaining = mt5.orders_get(ticket=ticket)
+    if remaining is None or len(remaining) == 0:
+        return last if last is not None else type("R", (), {"order": ticket, "retcode": mt5.TRADE_RETCODE_DONE})()
     raise RuntimeError(f"Pending cancel failed: {last} / {mt5.last_error()}")
 
 
@@ -924,6 +934,7 @@ def clear_orders(symbol, clear_pending=False, clear_positions=False):
     do_clear_pending = parse_bool(clear_pending)
     do_clear_positions = parse_bool(clear_positions)
     closed = []
+    errors = []
 
     if do_clear_pending:
         # Read ALL pendings, filter by MAGIC. Symbol-filtered gets miss orders when
@@ -934,8 +945,16 @@ def clear_orders(symbol, clear_pending=False, clear_positions=False):
         for order in pending_orders:
             if getattr(order, "magic", 0) != MAGIC:
                 continue
-            result = cancel_pending_order(order)
-            closed.append(str(result.order or order.ticket))
+            try:
+                result = cancel_pending_order(order)
+                closed.append(str(getattr(result, "order", None) or order.ticket))
+            except Exception as exc:
+                # Keep clearing the rest; one bad ticket must not abort a 70+ grid.
+                remaining = mt5.orders_get(ticket=int(order.ticket))
+                if remaining is None or len(remaining) == 0:
+                    closed.append(str(order.ticket))
+                else:
+                    errors.append(f"{order.ticket}:{exc}")
 
     if do_clear_positions:
         positions = mt5.positions_get()
@@ -946,8 +965,18 @@ def clear_orders(symbol, clear_pending=False, clear_positions=False):
                 continue
             close_side = "SELL" if position_side(pos) == "BUY" else "BUY"
             close_symbol = str(getattr(pos, "symbol", "") or real_symbol)
-            result = send_market_deal(close_symbol, close_side, pos.volume, "adaptive-grid-close", pos.ticket)
-            closed.append(str(result.order))
+            try:
+                result = send_market_deal(close_symbol, close_side, pos.volume, "adaptive-grid-close", pos.ticket)
+                closed.append(str(result.order))
+            except Exception as exc:
+                remaining = mt5.positions_get(ticket=pos.ticket)
+                if remaining is None or len(remaining) == 0:
+                    closed.append(str(pos.ticket))
+                else:
+                    errors.append(f"pos:{pos.ticket}:{exc}")
+
+    if errors and not closed:
+        raise RuntimeError(f"Clear failed for all targets: {errors[0]}")
 
     return {
         "ok": True,
@@ -955,6 +984,8 @@ def clear_orders(symbol, clear_pending=False, clear_positions=False):
         "symbol": real_symbol,
         "clearedPending": do_clear_pending,
         "clearedPositions": do_clear_positions,
+        "errors": errors[:20],
+        "errorCount": len(errors),
     }
 
 

@@ -119,7 +119,9 @@ export class Mt5Adapter {
   }
 
   async clear(symbol: string, clearPendingOrders: boolean, closeLivePositions: boolean): Promise<Mt5OrderResult> {
-    return this.call<Mt5OrderResult>(["clear", symbol, String(clearPendingOrders), String(closeLivePositions)]);
+    // Large grids can have 50–100+ pendings; 8s default times out mid-clear.
+    const clearTimeoutMs = positiveTimeout(process.env.MT5_CLEAR_TIMEOUT_MS, 120_000);
+    return this.call<Mt5OrderResult>(["clear", symbol, String(clearPendingOrders), String(closeLivePositions)], clearTimeoutMs);
   }
 
   async positions(symbol: string): Promise<Mt5BrokerPosition[]> {
@@ -192,13 +194,14 @@ export class Mt5Adapter {
     return Array.isArray(result?.symbols) ? result.symbols : [];
   }
 
-  private call<T>(args: string[]): Promise<T> {
+  private call<T>(args: string[], timeoutMs = this.timeoutMs): Promise<T> {
     const child = this.ensureBridge();
+    const waitMs = timeoutMs > 0 ? timeoutMs : this.timeoutMs;
     return new Promise<T>((resolve, reject) => {
       const id = String(++this.seq);
       const timer = setTimeout(() => {
-        this.failBridge(child, new Error(`MT5 bridge timeout after ${this.timeoutMs}ms: ${args[0]}`));
-      }, this.timeoutMs);
+        this.failBridge(child, new Error(`MT5 bridge timeout after ${waitMs}ms: ${args[0]}`));
+      }, waitMs);
       timer.unref();
       this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer });
       child.stdin!.write(`${JSON.stringify({ id, args })}\n`, (error) => {
