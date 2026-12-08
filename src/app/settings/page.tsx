@@ -138,37 +138,43 @@ export default function SettingsPage() {
               text="When ON, saved strategy changes update MT5 pending orders and open position SL/TP. When OFF, settings change only on the dashboard."
               onChange={(checked) => update({ tickExecutionEnabled: checked })}
             />
-            <div className="mt-2 rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs font-bold uppercase text-muted">Disable Action</div>
+            <div className="mt-2 rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs font-bold uppercase text-muted">Engine Disable button only</div>
             <SettingCheck
               checked={Boolean(value?.disableClearPendingOrders)}
-              label="Clear pending orders"
-              text="Cancel MT5 buy limit / sell limit orders."
+              label="On Disable: clear pending orders"
+              text="Used only when you click Disable. Cancels buy/sell limit orders. Does not control BUY/SELL switch."
               onChange={(checked) => update({ disableClearPendingOrders: checked })}
             />
             <SettingCheck
               checked={Boolean(value?.disableCloseLivePositions)}
-              label="Clear live orders"
-              text="Close open MT5 positions."
+              label="On Disable: close live positions"
+              text="Used only when you click Disable. Closes open MT5 positions. Keep OFF to leave live trades open."
               onChange={(checked) => update({ disableCloseLivePositions: checked })}
             />
-            <div className="mt-2 rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs font-bold uppercase text-muted">Direction Switch</div>
+            <div className="mt-2 rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs font-bold uppercase text-muted">BUY / SELL direction switch</div>
             <SettingCheck
               checked={Boolean(value?.directionSwitchClearPendingOrders)}
-              label="Clear pending orders on BUY/SELL switch"
-              text="Cancel pending orders before switching chart direction."
+              label="On direction switch: clear pending"
+              text="When dashboard/strategy BUY↔SELL changes, cancel pending limits only."
               onChange={(checked) => update({ directionSwitchClearPendingOrders: checked })}
             />
             <SettingCheck
               checked={Boolean(value?.directionSwitchCloseLivePositions)}
-              label="Clear live orders on BUY/SELL switch"
-              text="Close open positions before switching chart direction."
+              label="On direction switch: close live positions"
+              text="Only if ON, open positions are closed on BUY↔SELL switch. If OFF, live trades stay."
               onChange={(checked) => update({ directionSwitchCloseLivePositions: checked })}
             />
-            <div className="mt-2 rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs font-bold uppercase text-muted">Mode Switch</div>
+            <div className="mt-2 rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs font-bold uppercase text-muted">Auto / Manual / Recent mode switch</div>
+            <SettingCheck
+              checked={Boolean(value?.modeSwitchClearPendingOrders)}
+              label="On mode switch: clear pending"
+              text="When Auto/Manual/Recent mode changes, cancel pending limits."
+              onChange={(checked) => update({ modeSwitchClearPendingOrders: checked })}
+            />
             <SettingCheck
               checked={Boolean(value?.modeSwitchCloseLivePositions)}
-              label="Clear live orders on mode switch"
-              text="Close open MT5 positions when changing Auto, Manual, or Recent High / Low mode. Pending orders are always cancelled on mode switch."
+              label="On mode switch: close live positions"
+              text="Only if ON, open positions are closed on mode change. If OFF, live trades stay."
               onChange={(checked) => update({ modeSwitchCloseLivePositions: checked })}
             />
           </div>

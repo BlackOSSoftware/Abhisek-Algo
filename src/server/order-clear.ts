@@ -1,3 +1,4 @@
+import { asClearFlag } from "@/server/clear-flags";
 import { store } from "@/server/db";
 import { Mt5Adapter } from "@/server/mt5-adapter";
 
@@ -14,16 +15,25 @@ export async function clearMt5OrdersForSymbol({
   closeLivePositions: boolean;
   eventType: string;
 }) {
-  if (!clearPendingOrders && !closeLivePositions) {
-    store.event(eventType, { symbol, clearPendingOrders, closeLivePositions, skipped: true });
+  const clearPending = asClearFlag(clearPendingOrders);
+  const closeLive = asClearFlag(closeLivePositions);
+  if (!clearPending && !closeLive) {
+    store.event(eventType, { symbol, clearPendingOrders: clearPending, closeLivePositions: closeLive, skipped: true });
     return;
   }
 
   const tick = await adapter.tick(symbol).catch(() => store.getTick());
-  const broker = await adapter.clear(symbol, clearPendingOrders, closeLivePositions);
+  const broker = await adapter.clear(symbol, clearPending, closeLive);
   if (!broker.ok) throw new Error(broker.error ?? "Broker rejected clear request");
-  clearLocalActiveOrders(symbol, tick?.last, clearPendingOrders, closeLivePositions);
-  store.event(eventType, { symbol, brokerOrderId: broker.brokerOrderId, clearPendingOrders, closeLivePositions });
+  clearLocalActiveOrders(symbol, tick?.last, clearPending, closeLive);
+  store.event(eventType, {
+    symbol,
+    brokerOrderId: broker.brokerOrderId,
+    clearPendingOrders: clearPending,
+    closeLivePositions: closeLive,
+    clearedPending: clearPending,
+    clearedPositions: closeLive
+  });
 }
 
 function clearLocalActiveOrders(symbol: string, marketPrice: number | undefined, clearPendingOrders: boolean, closeLivePositions: boolean) {

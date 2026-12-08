@@ -172,6 +172,7 @@ export interface AppSettings {
   disableCloseLivePositions: boolean;
   directionSwitchClearPendingOrders: boolean;
   directionSwitchCloseLivePositions: boolean;
+  modeSwitchClearPendingOrders: boolean;
   modeSwitchCloseLivePositions: boolean;
   adaptiveHighLowMode: "auto" | "manual" | "recent";
   manualAdaptiveHigh?: number | null;

@@ -146,6 +146,29 @@ class DuplicateProtectionTests(unittest.TestCase):
         send_close.assert_called_once()
         cancel_pending.assert_not_called()
 
+    def test_clear_pending_only_does_not_close_live_positions(self):
+        pending = SimpleNamespace(ticket=111, symbol="GOLD.i#", magic=bridge.MAGIC, comment="ag-a-S-1")
+        open_pos = SimpleNamespace(ticket=222, identifier=222, symbol="GOLD.i#", magic=bridge.MAGIC,
+                                   type=1, comment="ag-a-S-1", price_open=3791.18, volume=0.01)
+        fake_mt5.orders_get = Mock(return_value=[pending])
+        fake_mt5.positions_get = Mock(return_value=[open_pos])
+        with patch.object(bridge, "ensure_live_enabled"), patch.object(bridge, "resolve_symbol", return_value="GOLD.i#"), patch.object(bridge, "cancel_pending_order", return_value=SimpleNamespace(order=111)) as cancel_pending, patch.object(bridge, "send_market_deal") as send_close:
+            result = bridge.clear_orders("GOLD.i#", clear_pending=True, clear_positions=False)
+        self.assertTrue(result["clearedPending"])
+        self.assertFalse(result["clearedPositions"])
+        cancel_pending.assert_called_once()
+        send_close.assert_not_called()
+
+    def test_clear_defaults_do_not_wipe_account(self):
+        with patch.object(bridge, "ensure_live_enabled"), patch.object(bridge, "resolve_symbol", return_value="GOLD.i#"), patch.object(bridge, "cancel_pending_order") as cancel_pending, patch.object(bridge, "send_market_deal") as send_close:
+            fake_mt5.orders_get = Mock(return_value=[])
+            fake_mt5.positions_get = Mock(return_value=[])
+            result = bridge.clear_orders("GOLD.i#")
+        self.assertFalse(result["clearedPending"])
+        self.assertFalse(result["clearedPositions"])
+        cancel_pending.assert_not_called()
+        send_close.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

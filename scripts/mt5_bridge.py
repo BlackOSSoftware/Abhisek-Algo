@@ -819,15 +819,20 @@ def close_order(
 
 
 def parse_bool(value):
+    if isinstance(value, bool):
+        return value
     return str(value).strip().lower() in ("1", "true", "yes", "y", "on")
 
 
-def clear_orders(symbol, clear_pending=True, clear_positions=True):
+def clear_orders(symbol, clear_pending=False, clear_positions=False):
+    """Clear strategy orders. Both flags default False so a missing arg cannot wipe live positions."""
     ensure_live_enabled()
     real_symbol = resolve_symbol(symbol)
+    do_clear_pending = parse_bool(clear_pending)
+    do_clear_positions = parse_bool(clear_positions)
     closed = []
 
-    if parse_bool(clear_pending):
+    if do_clear_pending:
         pending_orders = mt5.orders_get(symbol=real_symbol)
         if pending_orders is None:
             raise RuntimeError(f"Could not read pending orders: {mt5.last_error()}")
@@ -837,7 +842,7 @@ def clear_orders(symbol, clear_pending=True, clear_positions=True):
             result = cancel_pending_order(order)
             closed.append(str(result.order or order.ticket))
 
-    if parse_bool(clear_positions):
+    if do_clear_positions:
         positions = mt5.positions_get(symbol=real_symbol)
         if positions is None:
             raise RuntimeError(f"Could not read positions: {mt5.last_error()}")
@@ -848,7 +853,13 @@ def clear_orders(symbol, clear_pending=True, clear_positions=True):
             result = send_market_deal(real_symbol, close_side, pos.volume, "adaptive-grid-close", pos.ticket)
             closed.append(str(result.order))
 
-    return {"ok": True, "brokerOrderId": ",".join(closed), "symbol": real_symbol}
+    return {
+        "ok": True,
+        "brokerOrderId": ",".join(closed),
+        "symbol": real_symbol,
+        "clearedPending": do_clear_pending,
+        "clearedPositions": do_clear_positions,
+    }
 
 
 def symbols():
@@ -974,10 +985,11 @@ def dispatch(args):
     if cmd == "cancel_pending_ticket":
         return cancel_pending_ticket(args[1], args[2])
     if cmd == "clear":
+        # Missing flags must mean "do nothing", never "close everything".
         return clear_orders(
             args[1],
-            args[2] if len(args) > 2 else True,
-            args[3] if len(args) > 3 else True
+            args[2] if len(args) > 2 else False,
+            args[3] if len(args) > 3 else False
         )
     if cmd == "symbols":
         return symbols()

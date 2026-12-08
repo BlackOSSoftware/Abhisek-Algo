@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { settingsSchema } from "@/lib/validators";
+import { asClearFlag } from "@/server/clear-flags";
 import { store } from "@/server/db";
 import { Mt5Adapter } from "@/server/mt5-adapter";
 import { clearMt5OrdersForSymbol } from "@/server/order-clear";
@@ -36,8 +37,8 @@ export async function PUT(request: Request) {
     await clearMt5OrdersForSymbol({
       adapter,
       symbol: config.symbol,
-      clearPendingOrders: true,
-      closeLivePositions: parsed.data.modeSwitchCloseLivePositions,
+      clearPendingOrders: asClearFlag(parsed.data.modeSwitchClearPendingOrders),
+      closeLivePositions: asClearFlag(parsed.data.modeSwitchCloseLivePositions),
       eventType: "PENDING_ORDERS_CLEARED_ON_MODE_CHANGE"
     });
   }
