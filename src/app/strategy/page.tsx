@@ -45,10 +45,32 @@ export default function StrategyPage() {
     setPendingDirection(direction);
   }
 
-  function confirmDirectionChange(direction: "buy" | "sell", stopLoss: number) {
+  async function confirmDirectionChange(direction: "buy" | "sell", stopLoss: number) {
     if (!config) return;
-    replaceConfig({ ...config, direction, stopLoss });
+    const next = normalizeConfig({ ...config, direction, stopLoss });
     setPendingDirection(null);
+    // Persist immediately so direction-switch clear runs now (do not wait for Save Setup).
+    replaceConfig(next);
+    setSaving(true);
+    try {
+      const response = await fetch("/api/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(next)
+      });
+      const data = (await response.json().catch(() => ({}))) as { error?: unknown };
+      if (!response.ok) {
+        window.alert(
+          typeof data.error === "string"
+            ? data.error
+            : "Direction switch failed. Pending orders may not have cleared — check Settings → Logs."
+        );
+        return;
+      }
+      await reload();
+    } finally {
+      setSaving(false);
+    }
   }
 
   const currentPrice = snapshot?.tick ? snapshot.tick.last || (snapshot.tick.bid + snapshot.tick.ask) / 2 : undefined;

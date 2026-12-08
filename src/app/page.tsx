@@ -105,11 +105,20 @@ export default function DashboardPage() {
     setSwitchingDirection(true);
     setPendingDirection(null);
     try {
-      await fetch("/api/config", {
+      const response = await fetch("/api/config", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...snapshot.config, direction, stopLoss })
       });
+      const data = (await response.json().catch(() => ({}))) as { error?: unknown; ok?: boolean };
+      if (!response.ok) {
+        window.alert(
+          typeof data.error === "string"
+            ? data.error
+            : "Direction switch failed. Pending orders may not have cleared — check Settings → Logs."
+        );
+        return;
+      }
       await reload();
     } finally {
       switchingDirectionRef.current = false;

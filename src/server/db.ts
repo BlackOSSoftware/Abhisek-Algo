@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import { defaultConfig } from "@/lib/default-config";
 import { defaultSettings } from "@/lib/default-settings";
 import type { AccountSnapshot, AppSettings, BrokerSnapshot, EntryStartGate, MarketState, Position, StrategyConfig, Tick, TradeIntent, TradeIntentRecord } from "@/lib/types";
+import { asClearFlag } from "@/server/clear-flags";
 
 const isProductionBuild = process.env.NEXT_PHASE === "phase-production-build";
 const dbPath = isProductionBuild ? ":memory:" : resolve(process.env.DATABASE_PATH ?? "./data/trader.sqlite");
@@ -136,6 +137,13 @@ function stripRemovedSettingsFields(settings: AppSettings): AppSettings {
   if (cleaned.adaptiveHighLowMode !== "auto" && cleaned.adaptiveHighLowMode !== "manual") {
     cleaned.adaptiveHighLowMode = "auto";
   }
+  // Normalize clear toggles so VPS/JSON quirks ("true"/1) still honor an enabled switch.
+  cleaned.directionSwitchClearPendingOrders = asClearFlag(cleaned.directionSwitchClearPendingOrders);
+  cleaned.directionSwitchCloseLivePositions = asClearFlag(cleaned.directionSwitchCloseLivePositions);
+  cleaned.modeSwitchClearPendingOrders = asClearFlag(cleaned.modeSwitchClearPendingOrders);
+  cleaned.modeSwitchCloseLivePositions = asClearFlag(cleaned.modeSwitchCloseLivePositions);
+  cleaned.disableClearPendingOrders = asClearFlag(cleaned.disableClearPendingOrders);
+  cleaned.disableCloseLivePositions = asClearFlag(cleaned.disableCloseLivePositions);
   return cleaned;
 }
 

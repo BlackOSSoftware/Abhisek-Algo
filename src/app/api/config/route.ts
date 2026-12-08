@@ -18,17 +18,36 @@ export async function PUT(request: Request) {
   const previous = store.getConfig();
   if (previous.direction !== parsed.data.direction) {
     const settings = store.getSettings();
+    const clearPending = asClearFlag(settings.directionSwitchClearPendingOrders);
+    const closeLive = asClearFlag(settings.directionSwitchCloseLivePositions);
     store.setConfig(parsed.data);
     store.setEntryGate(null);
-    await clearMt5OrdersForSymbol({
-      adapter,
-      symbol: previous.symbol,
-      clearPendingOrders: asClearFlag(settings.directionSwitchClearPendingOrders),
-      // Live opens must stay unless this exact setting is true.
-      closeLivePositions: asClearFlag(settings.directionSwitchCloseLivePositions),
-      eventType: "MT5_CLEARED_ON_DIRECTION_SWITCH"
+    try {
+      await clearMt5OrdersForSymbol({
+        adapter,
+        symbol: previous.symbol,
+        clearPendingOrders: clearPending,
+        // Live opens must stay unless this exact setting is true.
+        closeLivePositions: closeLive,
+        eventType: "MT5_CLEARED_ON_DIRECTION_SWITCH"
+      });
+    } catch (error) {
+      return NextResponse.json(
+        {
+          ok: false,
+          config: parsed.data,
+          error: error instanceof Error ? error.message : "Direction switched, but clearing MT5 orders failed."
+        },
+        { status: 502 }
+      );
+    }
+    return NextResponse.json({
+      ok: true,
+      config: parsed.data,
+      clearedPending: clearPending,
+      clearedLive: closeLive,
+      clearSkipped: !clearPending && !closeLive
     });
-    return NextResponse.json({ ok: true, config: parsed.data });
   }
   store.setConfig(parsed.data);
   store.setEntryGate(null);
