@@ -278,6 +278,31 @@ export const store = {
       .all() as Array<Record<string, unknown>>;
     return rows.map(mapPosition);
   },
+  countTodayTrades(sinceIso: string, symbol?: string) {
+    const rows = (symbol
+      ? db
+          .prepare(
+            `SELECT side, COUNT(*) AS count
+             FROM positions
+             WHERE status IN ('OPEN', 'CLOSED')
+               AND opened_at >= ?
+               AND symbol = ?
+             GROUP BY side`
+          )
+          .all(sinceIso, symbol)
+      : db
+          .prepare(
+            `SELECT side, COUNT(*) AS count
+             FROM positions
+             WHERE status IN ('OPEN', 'CLOSED')
+               AND opened_at >= ?
+             GROUP BY side`
+          )
+          .all(sinceIso)) as Array<{ side: string; count: number }>;
+    const buy = Number(rows.find((row) => row.side === "BUY")?.count ?? 0);
+    const sell = Number(rows.find((row) => row.side === "SELL")?.count ?? 0);
+    return { buy, sell, total: buy + sell };
+  },
   insertOpenPosition(position: Position) {
     db.prepare(`
       INSERT INTO positions(id, symbol, side, level_index, level_price, entry_price, volume, status, opened_at, broker_order_id, re_entry_count, strategy_mode)
@@ -300,13 +325,29 @@ export const store = {
   },
   releaseOpenLevel(symbol: string, side: Position["side"], levelIndex: number, levelPrice?: number, strategyMode?: AppSettings["adaptiveHighLowMode"]) {
     const mode = strategyMode ?? "";
+    // When mode is omitted, clear every strategy_mode for this level. Clears used to
+    // pass no mode and left stale 'auto'/'manual'/'recent' locks behind, so the UI
+    // showed Waiting while OPEN was skipped with "Level already open or reserved".
     if (levelPrice === undefined) {
-      db.prepare("DELETE FROM open_level_reservations WHERE symbol = ? AND side = ? AND level_index = ? AND strategy_mode IN ('', ?)")
-        .run(symbol, side, levelIndex, mode);
+      if (!mode) {
+        db.prepare("DELETE FROM open_level_reservations WHERE symbol = ? AND side = ? AND level_index = ?")
+          .run(symbol, side, levelIndex);
+      } else {
+        db.prepare("DELETE FROM open_level_reservations WHERE symbol = ? AND side = ? AND level_index = ? AND strategy_mode IN ('', ?)")
+          .run(symbol, side, levelIndex, mode);
+      }
       return;
     }
-    db.prepare("DELETE FROM open_level_reservations WHERE symbol = ? AND side = ? AND level_index = ? AND ABS(level_price - ?) <= 0.05 AND strategy_mode IN ('', ?)")
-      .run(symbol, side, levelIndex, levelPrice, mode);
+    if (!mode) {
+      db.prepare("DELETE FROM open_level_reservations WHERE symbol = ? AND side = ? AND level_index = ? AND ABS(level_price - ?) <= 0.05")
+        .run(symbol, side, levelIndex, levelPrice);
+    } else {
+      db.prepare("DELETE FROM open_level_reservations WHERE symbol = ? AND side = ? AND level_index = ? AND ABS(level_price - ?) <= 0.05 AND strategy_mode IN ('', ?)")
+        .run(symbol, side, levelIndex, levelPrice, mode);
+    }
+  },
+  refreshOpenLevelReservations() {
+    refreshOpenLevelReservations();
   },
   releaseAllOpenLevels(symbol: string) {
     db.prepare("DELETE FROM open_level_reservations WHERE symbol = ?").run(symbol);

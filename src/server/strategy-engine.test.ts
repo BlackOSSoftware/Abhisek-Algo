@@ -184,6 +184,36 @@ for (const side of ["BUY", "SELL"] as const) {
   });
 }
 
+test("hard stop loss ignores opposite-side leftovers after direction switch", () => {
+  const config = { ...testConfig("buy"), stopLoss: 90, forceExitEnabled: false, enableSpreadFilter: false };
+  const leftoverSell = { ...pending("SELL", 1, 105), status: "OPEN" as const, entryPrice: 105 };
+  const result = evaluateStrategy({
+    config,
+    market: testMarket(),
+    tick: tickAt(100),
+    positions: [leftoverSell],
+    account,
+    enabled: true,
+    now
+  });
+  assert.equal(result.intents.some((intent) => intent.action === "CLOSE_ALL" && intent.reason === "Stop loss reached"), false);
+});
+
+test("hard stop loss still closes matching-side opens", () => {
+  const config = { ...testConfig("buy"), stopLoss: 101, forceExitEnabled: false, enableSpreadFilter: false };
+  const openBuy = { ...pending("BUY", 1, 110), status: "OPEN" as const, entryPrice: 110 };
+  const result = evaluateStrategy({
+    config,
+    market: testMarket(),
+    tick: tickAt(100),
+    positions: [openBuy],
+    account,
+    enabled: true,
+    now
+  });
+  assert.equal(result.intents.some((intent) => intent.action === "CLOSE_ALL" && intent.reason === "Stop loss reached"), true);
+});
+
 test("daily take profit clears basket and locks the day without per-leg closes", () => {
   const config = { ...testConfig("sell"), dailyTakeProfit: 50, individualTakeProfit: 5, forceExitEnabled: false, enableSpreadFilter: false };
   const position = { ...pending("SELL", 1, 105), status: "OPEN" as const, entryPrice: 105 };

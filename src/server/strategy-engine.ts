@@ -39,7 +39,8 @@ export function evaluateStrategy(input: {
   if (config.enableSpreadFilter && spread > config.maxSpread) warnings.push("Spread filter active");
 
   const floatingPnl = estimatePnl(open, price);
-  // Day P/L uses broker USD (realized today + floating), not point*lot estimates.
+  // Day P/L: MT5 USD for this strategy MAGIC only (realized today + open).
+  // Bridge filters both fields — manual / foreign-magic trades are excluded.
   const dayProfitUsd = input.account.dailyRealizedPnl + input.account.floatingPnl;
   if (input.enabled && config.dailyTakeProfit > 0 && dayProfitUsd >= config.dailyTakeProfit) {
     intents.push(closeAll(config, "Daily take profit reached"));
@@ -49,8 +50,13 @@ export function evaluateStrategy(input: {
     intents.push(closeAll(config, "Basket take profit reached"));
   }
   if (input.enabled && config.stopLoss > 0) {
-    const buyStopped = open.some((p) => p.side === "BUY" && price <= config.stopLoss);
-    const sellStopped = open.some((p) => p.side === "SELL" && price >= config.stopLoss);
+    // Hard SL is a single price for the active direction. Ignore opposite-side
+    // leftovers when close-live-on-switch is OFF, otherwise a BUY↔SELL SL update
+    // instantly fires CLOSE_ALL on the old side (e.g. sell open + buy SL below market).
+    const watchBuys = config.direction === "buy" || config.direction === "both";
+    const watchSells = config.direction === "sell" || config.direction === "both";
+    const buyStopped = watchBuys && open.some((p) => p.side === "BUY" && price <= config.stopLoss);
+    const sellStopped = watchSells && open.some((p) => p.side === "SELL" && price >= config.stopLoss);
     if (buyStopped || sellStopped) intents.push(closeAll(config, "Stop loss reached"));
   }
   if (input.enabled && config.basketStopLoss > 0 && floatingPnl <= -config.basketStopLoss) {

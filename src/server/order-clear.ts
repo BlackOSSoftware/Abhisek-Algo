@@ -48,6 +48,8 @@ function clearLocalActiveOrders(symbol: string, marketPrice: number | undefined,
     const closePrice = position.status === "OPEN" ? marketPrice ?? position.entryPrice : position.entryPrice;
     const pnl = position.status === "OPEN" ? (position.side === "BUY" ? closePrice - position.entryPrice : position.entryPrice - closePrice) * position.volume : 0;
     store.closePosition(position.id, closePrice, pnl);
-    store.releaseOpenLevel(position.symbol, position.side, position.levelIndex, position.levelPrice);
+    store.releaseOpenLevel(position.symbol, position.side, position.levelIndex, position.levelPrice, position.strategyMode);
   }
+  // Drop any orphan locks left when tickets disappeared before local close.
+  store.refreshOpenLevelReservations();
 }

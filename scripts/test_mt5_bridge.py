@@ -129,6 +129,14 @@ class DuplicateProtectionTests(unittest.TestCase):
         ])
         self.assertAlmostEqual(bridge.daily_realized_pnl(), 4.66)
 
+    def test_strategy_floating_pnl_ignores_foreign_magic(self):
+        fake_mt5.positions_get = Mock(return_value=[
+            SimpleNamespace(magic=bridge.MAGIC, profit=12.5, swap=-0.2, commission=-0.3),
+            SimpleNamespace(magic=bridge.MAGIC, profit=1.0, swap=0.0, commission=0.0),
+            SimpleNamespace(magic=999, profit=500.0, swap=0.0, commission=0.0),
+        ])
+        self.assertAlmostEqual(bridge.strategy_floating_pnl(), 13.0)
+
     def test_ticket_close_does_not_cancel_same_level_reentry_pending(self):
         pending = SimpleNamespace(ticket=111, symbol="GOLD.i#", magic=bridge.MAGIC,
                                   type=fake_mt5.ORDER_TYPE_BUY_LIMIT + 1, comment="ag-a-S-19",

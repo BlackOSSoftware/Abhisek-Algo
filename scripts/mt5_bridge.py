@@ -230,9 +230,26 @@ def account():
     return {
         "balance": info.balance,
         "equity": info.equity,
-        "floatingPnl": info.profit,
+        # Engine-scoped only (strategy MAGIC). Manual / foreign-magic opens
+        # must not move Max Profit Day / Basket PnL.
+        "floatingPnl": strategy_floating_pnl(),
         "dailyRealizedPnl": daily_realized_pnl()
     }
+
+
+def strategy_floating_pnl():
+    """Open P/L for this strategy magic only (profit + swap + commission)."""
+    positions = mt5.positions_get()
+    if positions is None:
+        return 0.0
+    total = 0.0
+    for pos in positions:
+        if getattr(pos, "magic", 0) != MAGIC:
+            continue
+        total += float(getattr(pos, "profit", 0) or 0)
+        total += float(getattr(pos, "swap", 0) or 0)
+        total += float(getattr(pos, "commission", 0) or 0)
+    return total
 
 
 def daily_realized_pnl():

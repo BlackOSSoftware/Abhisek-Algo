@@ -196,6 +196,11 @@ export interface DashboardSnapshot {
   brokerUpdatedAt?: string;
   events: Array<{ id: number; type: string; payload: string; created_at: string }>;
   recentIntents: TradeIntentRecord[];
+  todayTrades?: {
+    total: number;
+    buy: number;
+    sell: number;
+  };
   status: {
     enabled: boolean;
     connected: boolean;

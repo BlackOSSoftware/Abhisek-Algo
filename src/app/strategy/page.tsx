@@ -2,7 +2,7 @@
 
 import { takeProfitDistance } from "@/lib/take-profit";
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Clock3, Percent, Plus, Save, Search, Target, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Clock3, Percent, Plus, Save, Search, Target, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/trader/app-shell";
 import { SectionCard } from "@/components/trader/cards";
 import { normalizeConfig, useSnapshot } from "@/components/trader/use-snapshot";
@@ -16,6 +16,7 @@ export default function StrategyPage() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [pendingDirection, setPendingDirection] = useState<"buy" | "sell" | null>(null);
   const dirtyRef = useRef(false);
 
   useEffect(() => {
@@ -38,6 +39,19 @@ export default function StrategyPage() {
     if (!config) return;
     replaceConfig({ ...config, ...patch });
   }
+
+  function requestDirectionChange(direction: "buy" | "sell") {
+    if (!config || config.direction === direction || pendingDirection) return;
+    setPendingDirection(direction);
+  }
+
+  function confirmDirectionChange(direction: "buy" | "sell", stopLoss: number) {
+    if (!config) return;
+    replaceConfig({ ...config, direction, stopLoss });
+    setPendingDirection(null);
+  }
+
+  const currentPrice = snapshot?.tick ? snapshot.tick.last || (snapshot.tick.bid + snapshot.tick.ask) / 2 : undefined;
 
   function patchSettings(patch: Partial<AppSettings>) {
     if (!settings) return;
@@ -100,6 +114,15 @@ export default function StrategyPage() {
   return (
     <AppShell snapshot={snapshot} onRefresh={reload}>
       <div className="grid gap-3">
+        {pendingDirection && config && (
+          <DirectionSwitchStopLossModal
+            direction={pendingDirection}
+            currentPrice={currentPrice}
+            initialStopLoss={config.stopLoss}
+            onCancel={() => setPendingDirection(null)}
+            onConfirm={(stopLoss) => confirmDirectionChange(pendingDirection, stopLoss)}
+          />
+        )}
         <SectionCard
           title="Strategy Setup"
           subtitle={dirty ? "Unsaved changes. Save setup to apply." : "Configure symbol, side, grid and active legs."}
@@ -125,11 +148,38 @@ export default function StrategyPage() {
                 </div>
 
                 <ControlGroup title="Direction">
-                  <DirectionButtons value={config.direction} onChange={(value) => patchConfig({ direction: value as StrategyConfig["direction"] })} />
+                  <DirectionButtons value={config.direction} onChange={requestDirectionChange} />
                 </ControlGroup>
 
                 <ControlGroup title="Stop Loss">
                   <div className="grid gap-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {STOP_LOSS_QUICK_OFFSETS.map((offset) => {
+                        const side = config.direction === "sell" ? "sell" : "buy";
+                        const label = side === "buy" ? `-${offset}` : `+${offset}`;
+                        return (
+                          <button
+                            key={offset}
+                            type="button"
+                            className={cn(
+                              "h-8 min-w-[3.25rem] rounded-md border px-2 text-xs font-bold transition disabled:opacity-50",
+                              side === "buy"
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                : "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                            )}
+                            disabled={!currentPrice}
+                            onClick={() => {
+                              if (!currentPrice) return;
+                              const next = side === "buy" ? currentPrice - offset : currentPrice + offset;
+                              if (next <= 0) return;
+                              patchConfig({ stopLoss: Number(next.toFixed(2)) });
+                            }}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
                     <NumericInput value={config.stopLoss} onChange={(value) => patchConfig({ stopLoss: value })} invalid={config.stopLoss <= 0} className="h-10 rounded-lg" />
                     {!stopLossReady && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700">Required before trading starts</div>}
                   </div>
@@ -306,7 +356,7 @@ function ControlGroup({ title, children }: { title: string; children: React.Reac
   );
 }
 
-function DirectionButtons({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+function DirectionButtons({ value, onChange }: { value: string; onChange: (value: "buy" | "sell") => void }) {
   return (
     <div className="grid grid-cols-2 gap-3">
       <button type="button" className={cn("choice-btn h-10", value === "buy" && "border-emerald-600 text-emerald-700 ring-2 ring-emerald-100 dark-buy-active")} onClick={() => onChange("buy")}>
@@ -315,6 +365,160 @@ function DirectionButtons({ value, onChange }: { value: string; onChange: (value
       <button type="button" className={cn("choice-btn h-10", value === "sell" && "border-rose-600 text-rose-700 ring-2 ring-rose-100 dark-sell-active")} onClick={() => onChange("sell")}>
         {value === "sell" ? <Check size={16} /> : <ArrowDown size={16} />} Sell
       </button>
+    </div>
+  );
+}
+
+const STOP_LOSS_QUICK_OFFSETS = [100, 200, 300, 500] as const;
+
+function DirectionSwitchStopLossModal({
+  direction,
+  currentPrice,
+  initialStopLoss,
+  onCancel,
+  onConfirm
+}: {
+  direction: "buy" | "sell";
+  currentPrice?: number;
+  initialStopLoss: number;
+  onCancel: () => void;
+  onConfirm: (stopLoss: number) => void;
+}) {
+  const [text, setText] = useState(initialStopLoss > 0 ? String(initialStopLoss) : "");
+  const [error, setError] = useState("");
+  const stopLoss = Number(text);
+  const sideLabel = direction === "buy" ? "BUY" : "SELL";
+  const hint =
+    direction === "buy"
+      ? currentPrice
+        ? `BUY mode: Stop Loss must be below current price (${currentPrice.toFixed(2)}).`
+        : "BUY mode: Stop Loss must be below entry/market price."
+      : currentPrice
+        ? `SELL mode: Stop Loss must be above current price (${currentPrice.toFixed(2)}).`
+        : "SELL mode: Stop Loss must be above entry/market price.";
+
+  function applyQuickStopLoss(offset: number) {
+    if (!currentPrice || !Number.isFinite(currentPrice)) {
+      setError("Current price not available for quick Stop Loss.");
+      return;
+    }
+    const next = direction === "buy" ? currentPrice - offset : currentPrice + offset;
+    if (next <= 0) {
+      setError("Stop Loss must be greater than 0.");
+      return;
+    }
+    setText(String(Number(next.toFixed(2))));
+    setError("");
+  }
+
+  function submit() {
+    if (!Number.isFinite(stopLoss) || stopLoss <= 0) {
+      setError("Enter a valid Stop Loss price greater than 0.");
+      return;
+    }
+    if (currentPrice) {
+      if (direction === "buy" && stopLoss >= currentPrice) {
+        setError(`Stop Loss must be below current price ${currentPrice.toFixed(2)}.`);
+        return;
+      }
+      if (direction === "sell" && stopLoss <= currentPrice) {
+        setError(`Stop Loss must be above current price ${currentPrice.toFixed(2)}.`);
+        return;
+      }
+    }
+    setError("");
+    onConfirm(stopLoss);
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 px-4 py-6 backdrop-blur-sm">
+      <div className="w-full max-w-md rounded-xl border border-line bg-white p-4 text-ink shadow-2xl">
+        <div className="flex items-start gap-3">
+          <div
+            className={cn(
+              "grid h-10 w-10 shrink-0 place-items-center rounded-lg border",
+              direction === "buy" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"
+            )}
+          >
+            {direction === "buy" ? <ArrowUp size={22} /> : <ArrowDown size={22} />}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-base font-bold">Switch to {sideLabel}</div>
+            <div className="mt-1 text-sm font-medium leading-6 text-muted">Set Stop Loss, then press OK. Save Setup still applies the change to MT5.</div>
+          </div>
+          <button
+            type="button"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-ink"
+            onClick={onCancel}
+            aria-label="Cancel direction switch"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="mt-4 grid gap-2">
+          <label className="text-xs font-bold uppercase text-muted">Stop Loss Price</label>
+          <div className="flex flex-wrap gap-1.5">
+            {STOP_LOSS_QUICK_OFFSETS.map((offset) => {
+              const label = direction === "buy" ? `-${offset}` : `+${offset}`;
+              return (
+                <button
+                  key={offset}
+                  type="button"
+                  className={cn(
+                    "h-8 min-w-[3.25rem] rounded-md border px-2 text-xs font-bold transition disabled:opacity-50",
+                    direction === "buy"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                      : "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                  )}
+                  disabled={!currentPrice}
+                  onClick={() => applyQuickStopLoss(offset)}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <input
+            autoFocus
+            className={cn(
+              "h-11 w-full rounded-lg border bg-white px-3 text-base font-semibold outline-none transition focus:ring-2",
+              error ? "border-rose-300 focus:border-rose-500 focus:ring-rose-100" : "border-line focus:border-ink focus:ring-slate-200"
+            )}
+            inputMode="decimal"
+            placeholder="Enter stop loss"
+            value={text}
+            onChange={(event) => {
+              const next = event.target.value;
+              if (!/^\d*\.?\d*$/.test(next)) return;
+              setText(next);
+              setError("");
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") submit();
+              if (event.key === "Escape") onCancel();
+            }}
+          />
+          <div className="text-xs font-semibold text-muted">{hint}</div>
+          {error && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">{error}</div>}
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <button type="button" className="h-10 rounded-lg border border-line bg-white px-4 text-sm font-bold text-ink transition hover:bg-slate-50" onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className={cn(
+              "h-10 rounded-lg px-4 text-sm font-bold text-white shadow-sm transition",
+              direction === "buy" ? "border border-emerald-600 bg-emerald-600 hover:bg-emerald-700" : "border border-rose-600 bg-rose-600 hover:bg-rose-700"
+            )}
+            onClick={submit}
+          >
+            OK
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

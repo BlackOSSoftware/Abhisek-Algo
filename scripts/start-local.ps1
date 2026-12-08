@@ -448,22 +448,46 @@ function Test-TraderBrowserWindowOpen {
   return $false
 }
 
+function Test-TraderBrowserProcessAlive {
+  $escapedProfile = [regex]::Escape($browserProfileDir)
+  $browserProcesses = Get-CimInstance Win32_Process | Where-Object {
+    ($_.Name -eq "chrome.exe" -or $_.Name -eq "msedge.exe") -and
+    $_.CommandLine -match $escapedProfile
+  }
+  return $null -ne ($browserProcesses | Select-Object -First 1)
+}
+
 function Wait-ForTraderShutdownSignal {
   param([System.Diagnostics.Process]$BrowserProcess)
 
   if (-not $BrowserProcess) {
+    Write-Host "Browser process handle missing. Press ENTER here to stop the engine." -ForegroundColor Yellow
     Read-Host | Out-Null
     return "manual"
   }
 
-  $windowDeadline = (Get-Date).AddSeconds(20)
-  while ((Get-Date) -lt $windowDeadline -and -not (Test-TraderBrowserWindowOpen)) {
+  $windowDeadline = (Get-Date).AddSeconds(60)
+  $browserSeen = $false
+  while ((Get-Date) -lt $windowDeadline -and -not $browserSeen) {
+    if (Test-TraderBrowserWindowOpen) {
+      $browserSeen = $true
+      break
+    }
+    # Chrome can take a few seconds before MainWindowHandle is ready.
+    if (Test-TraderBrowserProcessAlive) {
+      Start-Sleep -Milliseconds 500
+      continue
+    }
     Start-Sleep -Milliseconds 250
   }
 
-  if (-not (Test-TraderBrowserWindowOpen)) {
-    Write-Host "Browser window did not stay open; stopping the engine." -ForegroundColor Yellow
-    return "browser"
+  if (-not $browserSeen) {
+    # Do NOT auto-stop here. A false-negative window check was closing the
+    # whole trading stack right after launch.
+    Write-Host "Chrome window was not detected. Engine will keep running." -ForegroundColor Yellow
+    Write-Host "Press ENTER in this window when you want to stop dashboard + worker." -ForegroundColor Yellow
+    Read-Host | Out-Null
+    return "manual"
   }
 
   while ($true) {
@@ -478,9 +502,9 @@ function Wait-ForTraderShutdownSignal {
       # The launcher normally has a console; browser monitoring still works without one.
     }
 
-    if (-not (Test-TraderBrowserWindowOpen)) {
+    if (-not (Test-TraderBrowserWindowOpen) -and -not (Test-TraderBrowserProcessAlive)) {
       Start-Sleep -Seconds 2
-      if (-not (Test-TraderBrowserWindowOpen)) {
+      if (-not (Test-TraderBrowserWindowOpen) -and -not (Test-TraderBrowserProcessAlive)) {
         return "browser"
       }
     }

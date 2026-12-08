@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)]
   [int]$LauncherPid,
 
@@ -106,7 +106,7 @@ function Test-TraderBrowserWindowOpen {
   }
 
   foreach ($browserProcessInfo in $browserProcesses) {
-    $process = Get-Process -Id $browserProcessInfo.ProcessId
+    $process = Get-Process -Id $browserProcessInfo.ProcessId -ErrorAction SilentlyContinue
     if ($process -and $process.MainWindowHandle -ne 0) {
       return $true
     }
@@ -115,16 +115,38 @@ function Test-TraderBrowserWindowOpen {
   return $false
 }
 
+function Test-TraderBrowserProcessAlive {
+  $escapedProfile = [regex]::Escape($BrowserProfileDir)
+  $browserProcesses = Get-CimInstance Win32_Process | Where-Object {
+    ($_.Name -eq "chrome.exe" -or $_.Name -eq "msedge.exe") -and
+    $_.CommandLine -match $escapedProfile
+  }
+  return $null -ne ($browserProcesses | Select-Object -First 1)
+}
+
 $browserSeen = $false
-$browserDeadline = (Get-Date).AddSeconds(45)
-while (Get-Process -Id $LauncherPid) {
-  if (Test-TraderBrowserWindowOpen) {
+while ($true) {
+  $launcherAlive = Get-Process -Id $LauncherPid -ErrorAction SilentlyContinue
+  $browserOpen = (Test-TraderBrowserWindowOpen) -or (Test-TraderBrowserProcessAlive)
+
+  if ($browserOpen) {
     $browserSeen = $true
-  } elseif ($browserSeen -or (Get-Date) -gt $browserDeadline) {
+  }
+
+  # Only stop after the UI was confirmed open and then fully closed.
+  # Never treat "browser not detected yet" as a shutdown signal — that was
+  # killing the stack a few seconds after Start Trader launched.
+  if ($browserSeen -and -not $browserOpen) {
     Start-Sleep -Seconds 2
-    if (-not (Test-TraderBrowserWindowOpen)) {
+    $browserOpen = (Test-TraderBrowserWindowOpen) -or (Test-TraderBrowserProcessAlive)
+    if (-not $browserOpen) {
       break
     }
+  }
+
+  # Launcher console closed and no browser left either → cleanup orphans.
+  if (-not $launcherAlive -and -not $browserOpen) {
+    break
   }
 
   Start-Sleep -Seconds 1
@@ -135,4 +157,4 @@ Stop-TraderBrowser
 Stop-PidFileProcessTree -Path $WorkerPidFile
 Stop-PidFileProcessTree -Path $ServerPidFile
 Stop-TraderProcesses
-Remove-Item -Path $WatchdogPidFile -Force
+Remove-Item -Path $WatchdogPidFile -Force -ErrorAction SilentlyContinue

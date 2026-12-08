@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { secondsUntil, isPast, isTimeBetween } from "@/lib/time";
+import { secondsUntil, isPast, isTimeBetween, istDayBounds } from "@/lib/time";
 import { store } from "@/server/db";
 import { isEntrySideReady, recentBreakoutMessage, resolveAdaptiveMarket } from "@/lib/adaptive-market";
 
@@ -30,6 +30,8 @@ export async function GET(request: Request) {
   const disabledMessage = mt5Pause.active
     ? `Paused for MT5 issues (auto-resume when healthy): ${mt5Pause.message ?? "bridge unhealthy"}`
     : "Trading disabled";
+  const todayStartIso = istDayBounds(now).start.toISOString();
+  const todayTrades = full ? store.countTodayTrades(todayStartIso, config.symbol) : { buy: 0, sell: 0, total: 0 };
   const snapshot = {
     config,
     market,
@@ -44,6 +46,7 @@ export async function GET(request: Request) {
     brokerUpdatedAt: broker?.updatedAt,
     events: full ? store.recentEvents(10) : [],
     recentIntents: full ? store.recentIntents(10) : [],
+    todayTrades,
     status: {
       enabled,
       connected: health.live,

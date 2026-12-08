@@ -31,25 +31,38 @@ export default function SettingsPage() {
 
   function update(patch: Partial<AppSettings>) {
     if (!value) return;
-    setSettings({ ...value, ...patch });
+    const next = { ...value, ...patch };
+    setSettings(next);
     setDirty(true);
     setSaved(false);
+    void persistSettings(next);
+  }
+
+  async function persistSettings(next: AppSettings) {
+    setSaving(true);
+    setSaved(false);
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(next)
+      });
+      if (!response.ok) {
+        window.alert("Could not save settings. Please try again.");
+        return;
+      }
+      setDirty(false);
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 1200);
+      await reload();
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function save() {
     if (!value || !dirty) return;
-    setSaving(true);
-    setSaved(false);
-    await fetch("/api/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(value)
-    });
-    setSaving(false);
-    setDirty(false);
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 1200);
-    await reload();
+    await persistSettings(value);
   }
 
   async function cleanRuntimeState() {
@@ -108,7 +121,24 @@ export default function SettingsPage() {
   return (
     <AppShell snapshot={snapshot} onRefresh={reload}>
       <div className="grid gap-4">
-        <SectionCard title="Settings" subtitle="Control how strategy changes are applied to MT5 orders.">
+        <SectionCard
+          title="Settings"
+          subtitle={dirty ? "Unsaved changes. Click Save to apply." : saved ? "Settings saved." : "Toggles auto-save. You can also press Save anytime."}
+          action={
+            <button
+              type="button"
+              className={cn(
+                "btn-primary disabled:cursor-not-allowed disabled:opacity-50",
+                !dirty && !saving && saved && "border-emerald-600 bg-emerald-600 hover:bg-emerald-700"
+              )}
+              onClick={save}
+              disabled={saving || !dirty}
+            >
+              <Save size={16} />
+              {saving ? "Saving..." : saved ? "Saved" : "Save"}
+            </button>
+          }
+        >
           <div className="grid gap-3">
             <div className="flex items-center gap-3 rounded-lg border border-line bg-white p-3">
               <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700">
@@ -121,14 +151,14 @@ export default function SettingsPage() {
               <button
                 type="button"
                 className={cn(
-                  "flex h-9 min-w-20 items-center justify-center rounded-lg border px-3 text-xs font-bold transition",
+                  "flex h-9 min-w-24 items-center justify-center rounded-lg border px-3 text-xs font-bold transition",
                   dirty ? "border-ink bg-white text-ink hover:bg-slate-100" : saved ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-line bg-slate-50 text-muted"
                 )}
                 onClick={save}
-                disabled={!dirty || saving}
+                disabled={saving || !dirty}
               >
                 <Save size={14} className="mr-1" />
-                {saving ? "Saving" : saved ? "Saved" : dirty ? "Save" : "Ready"}
+                {saving ? "Saving" : saved ? "Saved" : "Save"}
               </button>
             </div>
 
@@ -151,30 +181,30 @@ export default function SettingsPage() {
               text="Used only when you click Disable. Closes open MT5 positions. Keep OFF to leave live trades open."
               onChange={(checked) => update({ disableCloseLivePositions: checked })}
             />
-            <div className="mt-2 rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs font-bold uppercase text-muted">BUY / SELL direction switch</div>
+            <div className="mt-2 rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs font-bold uppercase text-muted">BUY / SELL direction switch (dashboard BUY↔SELL buttons)</div>
             <SettingCheck
               checked={Boolean(value?.directionSwitchClearPendingOrders)}
               label="On direction switch: clear pending"
-              text="When dashboard/strategy BUY↔SELL changes, cancel pending limits only."
+              text="This is the BUY↔SELL setting. When ON, pending buy/sell limits are cancelled on direction change. Turn OFF to keep pending limits."
               onChange={(checked) => update({ directionSwitchClearPendingOrders: checked })}
             />
             <SettingCheck
               checked={Boolean(value?.directionSwitchCloseLivePositions)}
               label="On direction switch: close live positions"
-              text="Only if ON, open positions are closed on BUY↔SELL switch. If OFF, live trades stay."
+              text="This is the BUY↔SELL setting. Only if ON, filled open positions are closed on direction change. Mode-switch setting below does NOT control this."
               onChange={(checked) => update({ directionSwitchCloseLivePositions: checked })}
             />
-            <div className="mt-2 rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs font-bold uppercase text-muted">Auto / Manual / Recent mode switch</div>
+            <div className="mt-2 rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs font-bold uppercase text-muted">Auto / Manual / Recent mode switch (not BUY/SELL)</div>
             <SettingCheck
               checked={Boolean(value?.modeSwitchClearPendingOrders)}
               label="On mode switch: clear pending"
-              text="When Auto/Manual/Recent mode changes, cancel pending limits."
+              text="Only for Auto/Manual/Recent mode changes. Does NOT run when you press BUY/SELL."
               onChange={(checked) => update({ modeSwitchClearPendingOrders: checked })}
             />
             <SettingCheck
               checked={Boolean(value?.modeSwitchCloseLivePositions)}
               label="On mode switch: close live positions"
-              text="Only if ON, open positions are closed on mode change. If OFF, live trades stay."
+              text="Only for Auto/Manual/Recent mode changes. Does NOT control BUY↔SELL direction switch."
               onChange={(checked) => update({ modeSwitchCloseLivePositions: checked })}
             />
           </div>

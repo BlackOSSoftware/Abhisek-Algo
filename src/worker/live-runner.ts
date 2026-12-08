@@ -307,6 +307,9 @@ async function reconcileOpenPositionProtection(
 ) {
   for (const position of activePositions) {
     if (position.status !== "OPEN") continue;
+    // Do not push the active-direction SL onto leftover opposite-side opens.
+    if (config.direction === "buy" && position.side !== "BUY") continue;
+    if (config.direction === "sell" && position.side !== "SELL") continue;
     const brokerPosition = brokerPositions.find((broker) => matchesBrokerPosition(position, broker));
     if (!brokerPosition) continue;
     await refreshLiveDuringBatch(config.symbol);
@@ -523,9 +526,13 @@ function browserWindowOpen(profileDir: string) {
   if (process.platform !== "win32") return true;
   const script = `
 $escapedProfile = [regex]::Escape('${profileDir.replace(/'/g, "''")}')
-$browserProcesses = Get-CimInstance Win32_Process | Where-Object {
+$browserProcesses = @(Get-CimInstance Win32_Process | Where-Object {
   ($_.Name -eq "chrome.exe" -or $_.Name -eq "msedge.exe") -and
   $_.CommandLine -match $escapedProfile
+})
+if ($browserProcesses.Count -eq 0) {
+  Write-Output "closed"
+  exit 0
 }
 foreach ($browserProcessInfo in $browserProcesses) {
   $process = Get-Process -Id $browserProcessInfo.ProcessId -ErrorAction SilentlyContinue
@@ -534,7 +541,8 @@ foreach ($browserProcessInfo in $browserProcesses) {
     exit 0
   }
 }
-Write-Output "closed"
+# Process still alive for this profile even if MainWindowHandle is briefly 0.
+Write-Output "open"
 `;
   if (!browserCheckPending && Date.now() - lastBrowserCheckAt >= 10000) {
     browserCheckPending = true;

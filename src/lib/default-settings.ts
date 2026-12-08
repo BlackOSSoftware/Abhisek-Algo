@@ -4,7 +4,7 @@ export const defaultSettings: AppSettings = {
   tickExecutionEnabled: true,
   disableClearPendingOrders: true,
   disableCloseLivePositions: true,
-  directionSwitchClearPendingOrders: true,
+  directionSwitchClearPendingOrders: false,
   directionSwitchCloseLivePositions: false,
   modeSwitchClearPendingOrders: true,
   modeSwitchCloseLivePositions: false,

@@ -15,6 +15,7 @@ import { isEntrySideReady } from "@/lib/adaptive-market";
 export default function DashboardPage() {
   const { snapshot, reload } = useSnapshot();
   const [switchingDirection, setSwitchingDirection] = useState(false);
+  const [pendingDirection, setPendingDirection] = useState<"buy" | "sell" | null>(null);
   const tradePlan = useMemo(() => makeTradePlan(snapshot), [snapshot]);
   const recentOrders = useMemo(() => makeRecentOrderRows(snapshot), [snapshot]);
   const recentMode = snapshot?.settings.adaptiveHighLowMode === "recent";
@@ -95,15 +96,21 @@ export default function DashboardPage() {
     await reload();
   }
 
-  async function switchDirection(direction: "buy" | "sell") {
-    if (!snapshot?.config || snapshot.config.direction === direction || switchingDirectionRef.current) return;
+  function requestDirectionSwitch(direction: "buy" | "sell") {
+    if (!snapshot?.config || snapshot.config.direction === direction || switchingDirectionRef.current || pendingDirection) return;
+    setPendingDirection(direction);
+  }
+
+  async function confirmDirectionSwitch(direction: "buy" | "sell", stopLoss: number) {
+    if (!snapshot?.config || switchingDirectionRef.current) return;
     switchingDirectionRef.current = true;
     setSwitchingDirection(true);
+    setPendingDirection(null);
     try {
       await fetch("/api/config", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...snapshot.config, direction })
+        body: JSON.stringify({ ...snapshot.config, direction, stopLoss })
       });
       await reload();
     } finally {
@@ -116,6 +123,16 @@ export default function DashboardPage() {
     <AppShell snapshot={snapshot} onRefresh={reload}>
       <div className="grid gap-4 sm:gap-5">
         {tradeWarning && tradeWarningKey && dismissedWarningKey !== tradeWarningKey && <TradeWarningModal message={tradeWarning} onClose={() => setDismissedWarningKey(tradeWarningKey)} />}
+        {pendingDirection && snapshot?.config && (
+          <DirectionSwitchStopLossModal
+            direction={pendingDirection}
+            currentPrice={currentPrice}
+            initialStopLoss={snapshot.config.stopLoss}
+            busy={switchingDirection}
+            onCancel={() => setPendingDirection(null)}
+            onConfirm={(stopLoss) => confirmDirectionSwitch(pendingDirection, stopLoss)}
+          />
+        )}
 
         <div className="grid gap-3 sm:gap-4 lg:grid-cols-3">
           <HeroSymbol symbol={snapshot?.tick?.symbol ?? snapshot?.config.symbol ?? "-"} connected={Boolean(snapshot?.status.connected)} />
@@ -123,7 +140,19 @@ export default function DashboardPage() {
           <HeroMetric title="Basket PnL" value={money(snapshot?.account.floatingPnl ?? 0)} icon={<Layers size={22} />} tone={(snapshot?.account.floatingPnl ?? 0) >= 0 ? "green" : "red"} />
         </div>
 
-        <SectionCard title="Market & Basket" subtitle="Live MT5 snapshot with current basket summary.">
+        <SectionCard
+          title="Market & Basket"
+          subtitle="Live MT5 snapshot with current basket summary."
+          action={
+            <div className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2">
+              <Activity size={16} className="text-indigo-600" />
+              <div className="leading-tight">
+                <div className="text-[10px] font-bold uppercase text-indigo-700">Today Trades</div>
+                <div className="text-lg font-semibold text-indigo-900">{snapshot?.todayTrades?.total ?? 0}</div>
+              </div>
+            </div>
+          }
+        >
           <div className="grid gap-4 xl:grid-cols-[1.35fr_0.65fr]">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-2">
               <SmallMetric label="Adaptive High" value={snapshot?.market?.recentHighReady === false ? "Waiting" : num(snapshot?.market?.adaptiveHigh)} tone="green" pulse={highChanged} />
@@ -153,7 +182,7 @@ export default function DashboardPage() {
         {recentMode && <RecentOrdersTable rows={recentOrders} />}
 
         {!recentMode && (
-        <SectionCard title="Trade Level Chart" action={<DirectionSwitch value={snapshot?.config.direction ?? "buy"} busy={switchingDirection} onChange={switchDirection} />}>
+        <SectionCard title="Trade Level Chart" action={<DirectionSwitch value={snapshot?.config.direction ?? "buy"} busy={switchingDirection || Boolean(pendingDirection)} onChange={requestDirectionSwitch} />}>
           <div className="grid gap-3 md:hidden">
             {tradePlan.map((row) => (
               <TradeLevelCard
@@ -206,6 +235,10 @@ export default function DashboardPage() {
                       {isEntryLocked(row) ? (
                         <button type="button" className="inline-flex h-9 min-w-24 items-center justify-center rounded-lg border border-slate-300 bg-slate-100 px-4 text-sm font-bold text-slate-500" disabled>
                           {row.status === "Awaiting Breakout" ? "Awaiting Breakout" : "Locked"}
+                        </button>
+                      ) : isBlockedByStopLoss(row) ? (
+                        <button type="button" className="inline-flex h-9 min-w-24 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 px-3 text-sm font-bold text-rose-600" disabled title="Entry is on the wrong side of Stop Loss">
+                          Can&apos;t place
                         </button>
                       ) : isOldConceptOrder(row) ? (
                         <button type="button" className="inline-flex h-9 min-w-24 items-center justify-center rounded-lg border border-slate-300 bg-slate-100 px-4 text-sm font-bold text-slate-500" disabled>
@@ -269,6 +302,168 @@ function TradeWarningModal({ message, onClose }: { message: string; onClose: () 
         <div className="mt-4 flex justify-end">
           <button type="button" className="h-10 rounded-lg border border-rose-600 bg-rose-600 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-rose-700" onClick={onClose}>
             OK
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const STOP_LOSS_QUICK_OFFSETS = [100, 200, 300, 500] as const;
+
+function DirectionSwitchStopLossModal({
+  direction,
+  currentPrice,
+  initialStopLoss,
+  busy,
+  onCancel,
+  onConfirm
+}: {
+  direction: "buy" | "sell";
+  currentPrice?: number;
+  initialStopLoss: number;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: (stopLoss: number) => void;
+}) {
+  const [text, setText] = useState(initialStopLoss > 0 ? String(initialStopLoss) : "");
+  const [error, setError] = useState("");
+  const stopLoss = Number(text);
+  const sideLabel = direction === "buy" ? "BUY" : "SELL";
+  const hint =
+    direction === "buy"
+      ? currentPrice
+        ? `BUY mode: Stop Loss must be below current price (${currentPrice.toFixed(2)}).`
+        : "BUY mode: Stop Loss must be below entry/market price."
+      : currentPrice
+        ? `SELL mode: Stop Loss must be above current price (${currentPrice.toFixed(2)}).`
+        : "SELL mode: Stop Loss must be above entry/market price.";
+
+  function applyQuickStopLoss(offset: number) {
+    if (!currentPrice || !Number.isFinite(currentPrice)) {
+      setError("Current price not available for quick Stop Loss.");
+      return;
+    }
+    const next = direction === "buy" ? currentPrice - offset : currentPrice + offset;
+    if (next <= 0) {
+      setError("Stop Loss must be greater than 0.");
+      return;
+    }
+    setText(String(Number(next.toFixed(2))));
+    setError("");
+  }
+
+  function submit() {
+    if (!Number.isFinite(stopLoss) || stopLoss <= 0) {
+      setError("Enter a valid Stop Loss price greater than 0.");
+      return;
+    }
+    if (currentPrice && !stopLossLooksValid(direction, stopLoss, currentPrice)) {
+      setError(
+        direction === "buy"
+          ? `Stop Loss must be below current price ${currentPrice.toFixed(2)}.`
+          : `Stop Loss must be above current price ${currentPrice.toFixed(2)}.`
+      );
+      return;
+    }
+    setError("");
+    onConfirm(stopLoss);
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 px-4 py-6 backdrop-blur-sm">
+      <div className="w-full max-w-md rounded-xl border border-line bg-white p-4 text-ink shadow-2xl">
+        <div className="flex items-start gap-3">
+          <div
+            className={cn(
+              "grid h-10 w-10 shrink-0 place-items-center rounded-lg border",
+              direction === "buy" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"
+            )}
+          >
+            {direction === "buy" ? <ArrowUp size={22} /> : <ArrowDown size={22} />}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-base font-bold">Switch to {sideLabel}</div>
+            <div className="mt-1 text-sm font-medium leading-6 text-muted">Set Stop Loss, then press OK to confirm the direction switch.</div>
+          </div>
+          <button
+            type="button"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-ink disabled:opacity-50"
+            onClick={onCancel}
+            disabled={busy}
+            aria-label="Cancel direction switch"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="mt-4 grid gap-2">
+          <label className="text-xs font-bold uppercase text-muted">Stop Loss Price</label>
+          <div className="flex flex-wrap gap-1.5">
+            {STOP_LOSS_QUICK_OFFSETS.map((offset) => {
+              const label = direction === "buy" ? `-${offset}` : `+${offset}`;
+              return (
+                <button
+                  key={offset}
+                  type="button"
+                  className={cn(
+                    "h-8 min-w-[3.25rem] rounded-md border px-2 text-xs font-bold transition disabled:opacity-50",
+                    direction === "buy"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                      : "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                  )}
+                  disabled={busy || !currentPrice}
+                  onClick={() => applyQuickStopLoss(offset)}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <input
+            autoFocus
+            className={cn(
+              "h-11 w-full rounded-lg border bg-white px-3 text-base font-semibold outline-none transition focus:ring-2",
+              error ? "border-rose-300 focus:border-rose-500 focus:ring-rose-100" : "border-line focus:border-ink focus:ring-slate-200"
+            )}
+            inputMode="decimal"
+            placeholder="Enter stop loss"
+            value={text}
+            disabled={busy}
+            onChange={(event) => {
+              const next = event.target.value;
+              if (!/^\d*\.?\d*$/.test(next)) return;
+              setText(next);
+              setError("");
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") submit();
+              if (event.key === "Escape") onCancel();
+            }}
+          />
+          <div className="text-xs font-semibold text-muted">{hint}</div>
+          {error && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">{error}</div>}
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            className="h-10 rounded-lg border border-line bg-white px-4 text-sm font-bold text-ink transition hover:bg-slate-50 disabled:opacity-50"
+            onClick={onCancel}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className={cn(
+              "h-10 rounded-lg px-4 text-sm font-bold text-white shadow-sm transition disabled:opacity-50",
+              direction === "buy" ? "border border-emerald-600 bg-emerald-600 hover:bg-emerald-700" : "border border-rose-600 bg-rose-600 hover:bg-rose-700"
+            )}
+            onClick={submit}
+            disabled={busy}
+          >
+            {busy ? "Switching..." : "OK"}
           </button>
         </div>
       </div>
@@ -471,11 +666,11 @@ function TradeLevelCard({
         </button>
         <button
           type="button"
-          className={isEntryLocked(row) || isOldConceptOrder(row) ? "inline-flex h-10 items-center justify-center rounded-lg border border-slate-300 bg-slate-100 px-3 text-sm font-bold text-slate-500 shadow-sm" : hasActiveOrder(row) ? "inline-flex h-10 items-center justify-center rounded-lg border border-rose-500 bg-white px-3 text-sm font-bold text-rose-700 shadow-sm" : "inline-flex h-10 items-center justify-center rounded-lg border border-ink bg-white px-3 text-sm font-bold text-ink shadow-sm"}
+          className={isEntryLocked(row) || isBlockedByStopLoss(row) || isOldConceptOrder(row) ? "inline-flex h-10 items-center justify-center rounded-lg border border-slate-300 bg-slate-100 px-3 text-sm font-bold text-slate-500 shadow-sm" : hasActiveOrder(row) ? "inline-flex h-10 items-center justify-center rounded-lg border border-rose-500 bg-white px-3 text-sm font-bold text-rose-700 shadow-sm" : "inline-flex h-10 items-center justify-center rounded-lg border border-ink bg-white px-3 text-sm font-bold text-ink shadow-sm"}
           onClick={onManual}
-          disabled={isEntryLocked(row) || isOldConceptOrder(row)}
+          disabled={isEntryLocked(row) || isBlockedByStopLoss(row) || isOldConceptOrder(row)}
         >
-          {isEntryLocked(row) ? (row.status === "Awaiting Breakout" ? "Awaiting Breakout" : "Locked") : isOldConceptOrder(row) ? "Tracked" : hasActiveOrder(row) ? "Unplace" : "Place"}
+          {isEntryLocked(row) ? (row.status === "Awaiting Breakout" ? "Awaiting Breakout" : "Locked") : isBlockedByStopLoss(row) ? "Can't place" : isOldConceptOrder(row) ? "Tracked" : hasActiveOrder(row) ? "Unplace" : "Place"}
         </button>
       </div>
     </div>
@@ -495,11 +690,26 @@ function StopLossCard({ snapshot, onUpdated }: { snapshot: ReturnType<typeof use
   const config = snapshot?.config;
   const [text, setText] = useState("");
   const [dirty, setDirty] = useState(false);
+  const direction = config?.direction === "sell" ? "sell" : "buy";
+  const currentPrice = snapshot?.tick ? snapshot.tick.last || (snapshot.tick.bid + snapshot.tick.ask) / 2 : undefined;
 
   useEffect(() => {
     setText(config?.stopLoss ? String(config.stopLoss) : "");
     setDirty(false);
   }, [config?.stopLoss]);
+
+  function applyQuickStopLoss(offset: number) {
+    if (!currentPrice || !Number.isFinite(currentPrice)) return;
+    const next = direction === "buy" ? currentPrice - offset : currentPrice + offset;
+    if (next <= 0) return;
+    setText(String(Number(next.toFixed(2))));
+    setDirty(true);
+  }
+
+  function cancel() {
+    setText(config?.stopLoss ? String(config.stopLoss) : "");
+    setDirty(false);
+  }
 
   async function save() {
     if (!config) return;
@@ -516,34 +726,63 @@ function StopLossCard({ snapshot, onUpdated }: { snapshot: ReturnType<typeof use
 
   return (
     <div className="rounded-lg border border-line bg-slate-50 px-3 py-3">
-      <div className="grid gap-3 sm:flex sm:items-center sm:justify-between">
-        <div>
-          <div className="text-xs font-bold uppercase text-muted">Stop Loss Price</div>
-          <div className={cn("mt-1 text-xs font-bold", config?.stopLoss ? "text-emerald-700" : "text-rose-700")}>
-            {config?.stopLoss ? "Ready" : "Required"}
+      <div className="grid gap-3">
+        <div className="grid gap-3 sm:flex sm:items-center sm:justify-between">
+          <div>
+            <div className="text-xs font-bold uppercase text-muted">Stop Loss Price</div>
+            <div className={cn("mt-1 text-xs font-bold", config?.stopLoss ? "text-emerald-700" : "text-rose-700")}>
+              {config?.stopLoss ? "Ready" : "Required"}
+            </div>
+          </div>
+          <div className="grid grid-cols-[1fr_auto] items-center gap-2 sm:flex">
+            <input
+              className="h-9 min-w-0 rounded-lg border border-line bg-white px-3 text-sm font-semibold outline-none transition focus:border-ink focus:ring-2 focus:ring-slate-200 sm:w-32"
+              inputMode="decimal"
+              placeholder="Price"
+              value={text}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (!/^\d*\.?\d*$/.test(next)) return;
+                setText(next);
+                setDirty(true);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") save();
+                if (event.key === "Escape") cancel();
+              }}
+            />
+            {dirty && (
+              <div className="flex items-center gap-2">
+                <button type="button" className="h-9 rounded-lg border border-line bg-white px-3 text-xs font-bold text-muted hover:bg-slate-100 hover:text-ink" onClick={cancel}>
+                  Cancel
+                </button>
+                <button type="button" className="h-9 rounded-lg border border-ink bg-white px-3 text-xs font-bold text-ink hover:bg-slate-100" onClick={save}>
+                  Update
+                </button>
+              </div>
+            )}
           </div>
         </div>
-        <div className="grid grid-cols-[1fr_auto] items-center gap-2 sm:flex">
-          <input
-            className="h-9 min-w-0 rounded-lg border border-line bg-white px-3 text-sm font-semibold outline-none transition focus:border-ink focus:ring-2 focus:ring-slate-200 sm:w-32"
-            inputMode="decimal"
-            placeholder="Price"
-            value={text}
-            onChange={(event) => {
-              const next = event.target.value;
-              if (!/^\d*\.?\d*$/.test(next)) return;
-              setText(next);
-              setDirty(true);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") save();
-            }}
-          />
-          {dirty && (
-            <button type="button" className="h-9 rounded-lg border border-ink bg-white px-3 text-xs font-bold text-ink hover:bg-slate-100" onClick={save}>
-              Update
-            </button>
-          )}
+        <div className="flex flex-wrap gap-1.5">
+          {STOP_LOSS_QUICK_OFFSETS.map((offset) => {
+            const label = direction === "buy" ? `-${offset}` : `+${offset}`;
+            return (
+              <button
+                key={offset}
+                type="button"
+                className={cn(
+                  "h-8 min-w-[3.25rem] rounded-md border px-2 text-xs font-bold transition disabled:opacity-50",
+                  direction === "buy"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                    : "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                )}
+                disabled={!currentPrice}
+                onClick={() => applyQuickStopLoss(offset)}
+              >
+                {label}
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>
@@ -929,6 +1168,11 @@ function makeTradePlan(snapshot: ReturnType<typeof useSnapshot>["snapshot"]) {
       const oldConceptBrokerPending = snapshot.brokerPendingOrders.find((order) => isBrokerOldConceptForLevel(order, side, legNumber, entry, order.price, currentMode));
       const triggerReady = side === "BUY" ? price <= entry : price >= entry;
       const startLocked = isStartLockedRow(snapshot.entryGate, config.symbol, market.day, side, legNumber, anchor, distance, price);
+      const stopLoss = Number(config.stopLoss);
+      const blockedByStopLoss =
+        Number.isFinite(stopLoss) &&
+        stopLoss > 0 &&
+        ((side === "BUY" && entry <= stopLoss) || (side === "SELL" && entry >= stopLoss));
       return {
         leg: legNumber,
         side,
@@ -951,6 +1195,10 @@ function makeTradePlan(snapshot: ReturnType<typeof useSnapshot>["snapshot"]) {
                     ? "Awaiting Breakout"
                   : startLocked
                     ? "Start Locked"
+                    : blockedByStopLoss
+                      ? side === "BUY"
+                        ? "Below Stop Loss"
+                        : "Above Stop Loss"
                     : triggerReady
                       ? "Level Reached"
                       : "Waiting"
@@ -965,6 +1213,9 @@ function statusClass(status: string) {
   if (status === "Old Open" || status === "Old Pending") return "rounded-md border border-cyan-200 bg-cyan-50 px-2 py-1 text-xs font-bold text-cyan-700";
   if (status === "Start Locked") return "rounded-md border border-slate-300 bg-slate-100 px-2 py-1 text-xs font-bold text-slate-700";
   if (status === "Level Reached") return "rounded-md border border-purple-200 bg-purple-50 px-2 py-1 text-xs font-bold text-purple-700";
+  if (status === "Below Stop Loss" || status === "Above Stop Loss") {
+    return "rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-700";
+  }
   if (status === "Disabled") return "rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-400";
   return "rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-bold text-slate-600";
 }
@@ -975,6 +1226,10 @@ function hasActiveOrder(row: TradePlanRow) {
 
 function isEntryLocked(row: TradePlanRow) {
   return row.status === "Start Locked" || row.status === "Awaiting Breakout";
+}
+
+function isBlockedByStopLoss(row: TradePlanRow) {
+  return row.status === "Below Stop Loss" || row.status === "Above Stop Loss";
 }
 
 function isOldConceptOrder(row: TradePlanRow) {
