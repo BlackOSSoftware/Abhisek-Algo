@@ -85,18 +85,36 @@ def symbol_name_variants(symbol):
     return [name for name in variants if name and not (name in seen or seen.add(name))]
 
 
+def is_gold_symbol_name(name):
+    compact = normalize_symbol_key(name)
+    return (
+        compact.startswith("XAUUSD")
+        or compact.startswith("GAUUSD")
+        or compact.startswith("GOLDI")
+        or compact.startswith("GOLD")
+        or compact in ("GOLD", "XAU")
+    )
+
+
 def symbol_candidates(symbol):
-    """Prefer the configured broker symbol. Do not jump to unrelated gold aliases (e.g. GOLD.i -> XAUUSD)."""
+    """Configured broker name first; gold aliases only after exact/family variants."""
     raw = str(symbol or "").strip()
-    aliases = [s.strip() for s in os.getenv("MT5_SYMBOL_ALIASES", "").split(",") if s.strip()]
+    default_aliases = "GOLD.i#,GAUUSD.i#,XAUUSD,XAUUSDm,XAUUSD.,GOLDm"
+    aliases = [s.strip() for s in os.getenv("MT5_SYMBOL_ALIASES", default_aliases).split(",") if s.strip()]
     cached = _last_resolved.get(raw)
     values = []
+    # 1) Exact configured name + close variants (GOLD.i / GOLD.i#)
     values.extend(symbol_name_variants(raw))
+    # 2) Cache only if same family as request
     if cached and symbols_same_family(cached, raw):
         values.append(cached)
+    # 3) Same-family aliases next
     for alias in aliases:
         if symbols_same_family(alias, raw):
             values.append(alias)
+    # 4) Broader gold aliases last (auto-detect) — never before exact broker name
+    for alias in aliases:
+        values.append(alias)
     seen = set()
     return [s for s in values if s and not (s in seen or seen.add(s))]
 
@@ -116,14 +134,14 @@ def resolve_symbol(symbol):
     symbol_count = len(all_symbols or [])
     needle = normalize_symbol_key(symbol)
 
-    # Exact compact match only (keeps broker name stable: GOLD.i stays GOLD.i, not XAUUSD).
+    # Exact compact match (GOLD.i stays GOLD.i when present).
     for item in all_symbols or []:
         if normalize_symbol_key(item.name) == needle:
             mt5.symbol_select(item.name, True)
             _last_resolved[symbol] = item.name
             return item.name
 
-    # Tight family match from the configured name only (GOLD.i <-> GOLD.i#), never any random gold.
+    # Tight family match from configured name (GOLD.i <-> GOLD.i#).
     if len(needle) >= 4:
         for item in all_symbols or []:
             compact = normalize_symbol_key(item.name)
@@ -132,13 +150,20 @@ def resolve_symbol(symbol):
                 _last_resolved[symbol] = item.name
                 return item.name
 
+    # Last resort auto: any gold CFD in Market Watch (old behavior), after exact failed.
+    for item in all_symbols or []:
+        if is_gold_symbol_name(item.name):
+            mt5.symbol_select(item.name, True)
+            _last_resolved[symbol] = item.name
+            return item.name
+
     tried_text = ", ".join(tried) if tried else "(none)"
     if symbol_count == 0:
         raise RuntimeError(
             f"Symbol resolve failed for '{symbol}'. MT5 returned 0 symbols (terminal disconnected/not ready?). Tried: {tried_text}"
         )
     raise RuntimeError(
-        f"Symbol resolve failed for '{symbol}'. Tried: {tried_text}. MT5 has {symbol_count} symbols — use exact Market Watch name in Strategy Setup."
+        f"Symbol resolve failed for '{symbol}'. Tried: {tried_text}. MT5 has {symbol_count} symbols — add gold symbol to Market Watch or check login."
     )
 
 

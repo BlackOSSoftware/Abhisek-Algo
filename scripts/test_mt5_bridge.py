@@ -187,7 +187,7 @@ class DuplicateProtectionTests(unittest.TestCase):
         ])
         self.assertEqual(bridge.resolve_symbol("GOLD.i"), "GOLD.i")
 
-    def test_resolve_symbol_does_not_jump_to_xauusd_when_gold_missing_from_info_but_in_list(self):
+    def test_resolve_symbol_prefers_configured_gold_over_xauusd_in_list(self):
         bridge._last_resolved.clear()
         fake_mt5.symbol_info = Mock(return_value=None)
         fake_mt5.symbol_select = Mock(return_value=True)
@@ -196,6 +196,16 @@ class DuplicateProtectionTests(unittest.TestCase):
             SimpleNamespace(name="GOLD.i"),
         ])
         self.assertEqual(bridge.resolve_symbol("GOLD.i"), "GOLD.i")
+
+    def test_resolve_symbol_auto_picks_gold_when_configured_name_missing(self):
+        bridge._last_resolved.clear()
+        fake_mt5.symbol_info = Mock(return_value=None)
+        fake_mt5.symbol_select = Mock(return_value=True)
+        fake_mt5.symbols_get = Mock(return_value=[
+            SimpleNamespace(name="EURUSD"),
+            SimpleNamespace(name="XAUUSD"),
+        ])
+        self.assertEqual(bridge.resolve_symbol("GOLD.i"), "XAUUSD")
 
     def test_clear_cancels_magic_pendings_without_symbol_filter(self):
         pending = SimpleNamespace(ticket=111, symbol="GOLD.i", magic=bridge.MAGIC, comment="ag-a-S-1")
