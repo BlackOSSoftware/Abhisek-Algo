@@ -166,7 +166,11 @@ export default function StrategyPage() {
                   <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase text-muted">
                     <Search size={16} /> Symbol
                   </div>
-                  <input className={cn("h-11 w-full rounded-lg border bg-white px-3 text-base font-semibold outline-none transition focus:ring-2", !config.symbol.trim() ? "border-rose-300 focus:border-rose-500 focus:ring-rose-100" : "border-line focus:border-blue-500 focus:ring-blue-100")} value={config.symbol} onChange={(e) => patchConfig({ symbol: e.target.value.trim() })} placeholder="Type exact MT5 symbol" />
+                  <SymbolSearchInput
+                    value={config.symbol}
+                    invalid={!config.symbol.trim()}
+                    onChange={(symbol) => patchConfig({ symbol })}
+                  />
                 </div>
 
                 <ControlGroup title="Direction">
@@ -313,6 +317,99 @@ function ControlGroup({ title, children }: { title: string; children: React.Reac
     <div className="rounded-xl border border-line bg-white p-2.5">
       <div className="mb-1.5 text-xs font-bold uppercase text-muted">{title}</div>
       {children}
+    </div>
+  );
+}
+
+function SymbolSearchInput({
+  value,
+  invalid,
+  onChange
+}: {
+  value: string;
+  invalid?: boolean;
+  onChange: (symbol: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState(value);
+  const [options, setOptions] = useState<string[]>([]);
+  const [loading, setLoading] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setQuery(value);
+  }, [value]);
+
+  useEffect(() => {
+    function onDocClick(event: MouseEvent) {
+      if (!boxRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      try {
+        const response = await fetch(`/api/mt5/symbols?q=${encodeURIComponent(query.trim())}`, { cache: "no-store" });
+        const data = (await response.json().catch(() => ({}))) as { symbols?: string[] };
+        setOptions(Array.isArray(data.symbols) ? data.symbols : []);
+      } catch {
+        setOptions(["XAUUSD", "XAUUSDm", "GOLD.i", "GOLD.i#"].filter((symbol) => !query.trim() || symbol.toUpperCase().includes(query.trim().toUpperCase())));
+      } finally {
+        setLoading(false);
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [open, query]);
+
+  function choose(symbol: string) {
+    onChange(symbol.trim());
+    setQuery(symbol.trim());
+    setOpen(false);
+  }
+
+  return (
+    <div ref={boxRef} className="relative">
+      <input
+        className={cn(
+          "h-11 w-full rounded-lg border bg-white px-3 text-base font-semibold outline-none transition focus:ring-2",
+          invalid ? "border-rose-300 focus:border-rose-500 focus:ring-rose-100" : "border-line focus:border-blue-500 focus:ring-blue-100"
+        )}
+        value={query}
+        placeholder="Search MT5 symbol (e.g. XAUUSD)"
+        autoComplete="off"
+        onFocus={() => setOpen(true)}
+        onChange={(event) => {
+          const next = event.target.value;
+          setQuery(next);
+          onChange(next.trim());
+          setOpen(true);
+        }}
+      />
+      {open && (
+        <div className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-line bg-white shadow-lg">
+          {loading && <div className="px-3 py-2 text-xs font-semibold text-muted">Searching MT5 symbols…</div>}
+          {!loading && options.length === 0 && <div className="px-3 py-2 text-xs font-semibold text-muted">No symbols found</div>}
+          {options.map((symbol) => (
+            <button
+              key={symbol}
+              type="button"
+              className={cn(
+                "flex w-full items-center justify-between px-3 py-2 text-left text-sm font-semibold hover:bg-slate-50",
+                symbol === value && "bg-blue-50 text-blue-700"
+              )}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => choose(symbol)}
+            >
+              <span>{symbol}</span>
+              {symbol.toUpperCase() === "XAUUSD" && <span className="text-[10px] font-bold uppercase text-muted">Default</span>}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

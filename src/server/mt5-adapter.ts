@@ -187,6 +187,11 @@ export class Mt5Adapter {
     return this.call<Mt5LiveSnapshot>(["live_snapshot", symbol]);
   }
 
+  async symbols(query = ""): Promise<string[]> {
+    const result = await this.call<{ symbols?: string[] }>(["symbols", query]);
+    return Array.isArray(result?.symbols) ? result.symbols : [];
+  }
+
   private call<T>(args: string[]): Promise<T> {
     const child = this.ensureBridge();
     return new Promise<T>((resolve, reject) => {

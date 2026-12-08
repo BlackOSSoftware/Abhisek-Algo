@@ -1,7 +1,7 @@
 import type { StrategyConfig } from "./types";
 
 export const defaultConfig: StrategyConfig = {
-  symbol: process.env.TRADER_SYMBOL ?? "GOLD.i#",
+  symbol: process.env.TRADER_SYMBOL ?? "XAUUSD",
   direction: "both",
   gridType: "points",
   gridDistance: 1,

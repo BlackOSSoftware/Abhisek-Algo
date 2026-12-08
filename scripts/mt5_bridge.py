@@ -958,13 +958,31 @@ def clear_orders(symbol, clear_pending=False, clear_positions=False):
     }
 
 
-def symbols():
+def symbols(query=""):
+    q = str(query or "").strip().upper()
     rows = []
     for item in mt5.symbols_get() or []:
-        name = item.name.upper()
-        if "XAU" in name or "GOLD" in name or "USD" in name:
-            rows.append(item.name)
-    return {"ok": True, "symbols": rows[:300]}
+        name = str(item.name)
+        upper = name.upper()
+        if q:
+            if q not in upper:
+                continue
+        elif not ("XAU" in upper or "GOLD" in upper or "GAU" in upper):
+            continue
+        rows.append(name)
+
+    def rank(name):
+        upper = name.upper()
+        if upper == "XAUUSD":
+            return (0, upper)
+        if upper.startswith("XAU"):
+            return (1, upper)
+        if "GOLD" in upper:
+            return (2, upper)
+        return (3, upper)
+
+    rows.sort(key=rank)
+    return {"ok": True, "symbols": rows[:200]}
 
 
 def positions(symbol):
@@ -1106,7 +1124,7 @@ def dispatch(args):
             args[3] if len(args) > 3 else False
         )
     if cmd == "symbols":
-        return symbols()
+        return symbols(args[1] if len(args) > 1 else "")
     if cmd == "positions":
         return positions(args[1])
     if cmd == "pending_orders":
