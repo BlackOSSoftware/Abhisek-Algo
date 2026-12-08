@@ -54,10 +54,49 @@ def ensure_live_enabled():
 _last_resolved = {}
 
 
+def normalize_symbol_key(symbol):
+    return str(symbol or "").upper().replace(".", "").replace("#", "").replace(" ", "")
+
+
+def symbols_same_family(left, right):
+    a = normalize_symbol_key(left)
+    b = normalize_symbol_key(right)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    return (len(a) >= 4 and (a.startswith(b) or b.startswith(a)))
+
+
+def symbol_name_variants(symbol):
+    raw = str(symbol or "").strip()
+    if not raw:
+        return []
+    variants = [raw]
+    if raw.endswith("#"):
+        variants.append(raw[:-1])
+    else:
+        variants.append(f"{raw}#")
+    if raw.endswith("."):
+        variants.append(raw[:-1])
+    elif "." in raw and not raw.endswith("#"):
+        variants.append(f"{raw}.")
+    seen = set()
+    return [name for name in variants if name and not (name in seen or seen.add(name))]
+
+
 def symbol_candidates(symbol):
-    aliases = [s.strip() for s in os.getenv("MT5_SYMBOL_ALIASES", "GOLD.i#,GAUUSD.i#,XAUUSD,XAUUSDm,XAUUSD.,GOLDm").split(",") if s.strip()]
-    cached = _last_resolved.get(symbol)
-    values = ([cached] if cached else []) + [symbol] + aliases
+    """Prefer the configured broker symbol. Do not jump to unrelated gold aliases (e.g. GOLD.i -> XAUUSD)."""
+    raw = str(symbol or "").strip()
+    aliases = [s.strip() for s in os.getenv("MT5_SYMBOL_ALIASES", "").split(",") if s.strip()]
+    cached = _last_resolved.get(raw)
+    values = []
+    values.extend(symbol_name_variants(raw))
+    if cached and symbols_same_family(cached, raw):
+        values.append(cached)
+    for alias in aliases:
+        if symbols_same_family(alias, raw):
+            values.append(alias)
     seen = set()
     return [s for s in values if s and not (s in seen or seen.add(s))]
 
@@ -75,19 +114,23 @@ def resolve_symbol(symbol):
 
     all_symbols = mt5.symbols_get()
     symbol_count = len(all_symbols or [])
-    needle = symbol.upper().replace(".", "").replace("#", "")
+    needle = normalize_symbol_key(symbol)
+
+    # Exact compact match only (keeps broker name stable: GOLD.i stays GOLD.i, not XAUUSD).
     for item in all_symbols or []:
-        compact = item.name.upper().replace(".", "").replace("#", "")
-        is_gold_cfd = (
-            compact.startswith("XAUUSD")
-            or compact.startswith("GAUUSD")
-            or compact.startswith("GOLDI")
-            or compact in ("GOLD", "XAU")
-        )
-        if compact == needle or is_gold_cfd:
+        if normalize_symbol_key(item.name) == needle:
             mt5.symbol_select(item.name, True)
             _last_resolved[symbol] = item.name
             return item.name
+
+    # Tight family match from the configured name only (GOLD.i <-> GOLD.i#), never any random gold.
+    if len(needle) >= 4:
+        for item in all_symbols or []:
+            compact = normalize_symbol_key(item.name)
+            if compact.startswith(needle) or needle.startswith(compact):
+                mt5.symbol_select(item.name, True)
+                _last_resolved[symbol] = item.name
+                return item.name
 
     tried_text = ", ".join(tried) if tried else "(none)"
     if symbol_count == 0:
@@ -95,7 +138,7 @@ def resolve_symbol(symbol):
             f"Symbol resolve failed for '{symbol}'. MT5 returned 0 symbols (terminal disconnected/not ready?). Tried: {tried_text}"
         )
     raise RuntimeError(
-        f"Symbol resolve failed for '{symbol}'. Tried: {tried_text}. MT5 has {symbol_count} symbols — add gold symbol to Market Watch or check login."
+        f"Symbol resolve failed for '{symbol}'. Tried: {tried_text}. MT5 has {symbol_count} symbols — use exact Market Watch name in Strategy Setup."
     )
 
 
@@ -436,17 +479,27 @@ def position_side(position):
 
 
 def cancel_pending_order(order):
-    request = {
-        "action": mt5.TRADE_ACTION_REMOVE,
-        "order": order.ticket,
-        "symbol": order.symbol,
-        "magic": MAGIC,
-        "comment": "adaptive-grid-cancel",
-    }
-    result = mt5.order_send(request)
-    if result is None or result.retcode != mt5.TRADE_RETCODE_DONE:
-        raise RuntimeError(f"Pending cancel failed: {result} / {mt5.last_error()}")
-    return result
+    # Always cancel by ticket using the order's own broker symbol — never a resolved alias.
+    ticket = int(order.ticket)
+    order_symbol = str(getattr(order, "symbol", "") or "")
+    attempts = []
+    if order_symbol:
+        attempts.append({
+            "action": mt5.TRADE_ACTION_REMOVE,
+            "order": ticket,
+            "symbol": order_symbol,
+            "magic": MAGIC,
+            "comment": "adaptive-grid-cancel",
+        })
+    attempts.append({"action": mt5.TRADE_ACTION_REMOVE, "order": ticket})
+
+    last = None
+    for request in attempts:
+        result = mt5.order_send(request)
+        last = result
+        if result is not None and result.retcode == mt5.TRADE_RETCODE_DONE:
+            return result
+    raise RuntimeError(f"Pending cancel failed: {last} / {mt5.last_error()}")
 
 
 def cancel_pending_ticket(symbol, ticket):
@@ -848,24 +901,27 @@ def clear_orders(symbol, clear_pending=False, clear_positions=False):
     closed = []
 
     if do_clear_pending:
-        pending_orders = mt5.orders_get(symbol=real_symbol)
+        # Read ALL pendings, filter by MAGIC. Symbol-filtered gets miss orders when
+        # resolve aliases differ from the broker name on the ticket (GOLD.i vs XAUUSD).
+        pending_orders = mt5.orders_get()
         if pending_orders is None:
             raise RuntimeError(f"Could not read pending orders: {mt5.last_error()}")
         for order in pending_orders:
-            if order.magic != MAGIC:
+            if getattr(order, "magic", 0) != MAGIC:
                 continue
             result = cancel_pending_order(order)
             closed.append(str(result.order or order.ticket))
 
     if do_clear_positions:
-        positions = mt5.positions_get(symbol=real_symbol)
+        positions = mt5.positions_get()
         if positions is None:
             raise RuntimeError(f"Could not read positions: {mt5.last_error()}")
         for pos in positions:
-            if pos.magic != MAGIC:
+            if getattr(pos, "magic", 0) != MAGIC:
                 continue
             close_side = "SELL" if position_side(pos) == "BUY" else "BUY"
-            result = send_market_deal(real_symbol, close_side, pos.volume, "adaptive-grid-close", pos.ticket)
+            close_symbol = str(getattr(pos, "symbol", "") or real_symbol)
+            result = send_market_deal(close_symbol, close_side, pos.volume, "adaptive-grid-close", pos.ticket)
             closed.append(str(result.order))
 
     return {
@@ -888,14 +944,23 @@ def symbols():
 
 def positions(symbol):
     real_symbol = resolve_symbol(symbol)
-    # Keep the trader-facing symbol so DB rows (GOLD.i#) match broker snapshots.
+    # Keep the trader-facing configured symbol in snapshots.
     reported_symbol = symbol
     rows = []
     tick_info = mt5.symbol_info_tick(real_symbol)
     bid = tick_info.bid if tick_info else None
     ask = tick_info.ask if tick_info else None
-    for pos in read_positions(real_symbol):
+    all_positions = mt5.positions_get()
+    if all_positions is None:
+        raise RuntimeError(f"Could not read positions: {mt5.last_error()}")
+    for pos in all_positions:
         if pos.magic != MAGIC:
+            continue
+        if not (
+            symbols_same_family(pos.symbol, symbol)
+            or symbols_same_family(pos.symbol, real_symbol)
+            or normalize_symbol_key(pos.symbol) == normalize_symbol_key(real_symbol)
+        ):
             continue
         side = "BUY" if pos.type == mt5.POSITION_TYPE_BUY else "SELL"
         current_price = bid if side == "BUY" else ask
@@ -919,11 +984,20 @@ def positions(symbol):
 
 def pending_orders(symbol):
     real_symbol = resolve_symbol(symbol)
-    # Keep the trader-facing symbol so DB rows (GOLD.i#) match broker snapshots.
+    # Keep the trader-facing configured symbol in snapshots.
     reported_symbol = symbol
     rows = []
-    for order in read_pending_orders(real_symbol):
+    all_orders = mt5.orders_get()
+    if all_orders is None:
+        raise RuntimeError(f"Could not read pending orders: {mt5.last_error()}")
+    for order in all_orders:
         if order.magic != MAGIC:
+            continue
+        if not (
+            symbols_same_family(order.symbol, symbol)
+            or symbols_same_family(order.symbol, real_symbol)
+            or normalize_symbol_key(order.symbol) == normalize_symbol_key(real_symbol)
+        ):
             continue
         rows.append({
             "brokerOrderId": str(order.ticket),

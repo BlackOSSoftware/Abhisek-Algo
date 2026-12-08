@@ -177,6 +177,37 @@ class DuplicateProtectionTests(unittest.TestCase):
         cancel_pending.assert_not_called()
         send_close.assert_not_called()
 
+    def test_resolve_symbol_keeps_configured_gold_name(self):
+        bridge._last_resolved.clear()
+        fake_mt5.symbol_info = Mock(side_effect=lambda name: SimpleNamespace(visible=True) if name == "GOLD.i" else None)
+        fake_mt5.symbol_select = Mock(return_value=True)
+        fake_mt5.symbols_get = Mock(return_value=[
+            SimpleNamespace(name="XAUUSD"),
+            SimpleNamespace(name="GOLD.i"),
+        ])
+        self.assertEqual(bridge.resolve_symbol("GOLD.i"), "GOLD.i")
+
+    def test_resolve_symbol_does_not_jump_to_xauusd_when_gold_missing_from_info_but_in_list(self):
+        bridge._last_resolved.clear()
+        fake_mt5.symbol_info = Mock(return_value=None)
+        fake_mt5.symbol_select = Mock(return_value=True)
+        fake_mt5.symbols_get = Mock(return_value=[
+            SimpleNamespace(name="XAUUSD"),
+            SimpleNamespace(name="GOLD.i"),
+        ])
+        self.assertEqual(bridge.resolve_symbol("GOLD.i"), "GOLD.i")
+
+    def test_clear_cancels_magic_pendings_without_symbol_filter(self):
+        pending = SimpleNamespace(ticket=111, symbol="GOLD.i", magic=bridge.MAGIC, comment="ag-a-S-1")
+        foreign = SimpleNamespace(ticket=999, symbol="EURUSD", magic=999, comment="other")
+        fake_mt5.orders_get = Mock(return_value=[pending, foreign])
+        fake_mt5.positions_get = Mock(return_value=[])
+        with patch.object(bridge, "ensure_live_enabled"), patch.object(bridge, "resolve_symbol", return_value="GOLD.i"), patch.object(bridge, "cancel_pending_order", return_value=SimpleNamespace(order=111)) as cancel_pending:
+            result = bridge.clear_orders("GOLD.i", clear_pending=True, clear_positions=False)
+        self.assertTrue(result["clearedPending"])
+        cancel_pending.assert_called_once_with(pending)
+        fake_mt5.orders_get.assert_called_with()
+
 
 if __name__ == "__main__":
     unittest.main()
