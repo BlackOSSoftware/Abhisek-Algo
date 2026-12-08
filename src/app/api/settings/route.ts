@@ -26,9 +26,7 @@ export async function PUT(request: Request) {
     modeChanged ||
     previous.manualAdaptiveHigh !== parsed.data.manualAdaptiveHigh ||
     previous.manualAdaptiveLow !== parsed.data.manualAdaptiveLow ||
-    previous.adaptiveDailyResetTime !== parsed.data.adaptiveDailyResetTime ||
-    previous.recentDailyResetTime !== parsed.data.recentDailyResetTime ||
-    previous.recentLegCount !== parsed.data.recentLegCount
+    previous.adaptiveDailyResetTime !== parsed.data.adaptiveDailyResetTime
   ) {
     store.setEntryGate(null);
   }

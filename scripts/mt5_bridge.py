@@ -341,8 +341,6 @@ def mode_code(strategy_mode):
         return "a"
     if text == "manual":
         return "m"
-    if text == "recent":
-        return "r"
     return ""
 
 

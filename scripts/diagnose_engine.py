@@ -110,7 +110,6 @@ def main() -> int:
     print(f"Daily Take Profit: {config.get('dailyTakeProfit')}")
     print(f"Daily Drawdown %: {config.get('dailyDrawdown')}")
     print(f"Basket TP: {config.get('basketTakeProfit')} | Basket SL: {config.get('basketStopLoss')}")
-    print(f"Force Exit: enabled={config.get('forceExitEnabled')} time={config.get('forceExitTime')}")
     print(f"Re-entry: {config.get('enableReEntry')} max={config.get('maxReEntriesPerLevel')}")
     print(f"maxLots={config.get('maxLots')} maxExposure={config.get('maxExposure')}")
     print(f"Mode: {settings.get('adaptiveHighLowMode')} | tickExecutionEnabled={settings.get('tickExecutionEnabled')}")

@@ -194,17 +194,17 @@ export default function SettingsPage() {
               text="This is the BUY↔SELL setting. Only if ON, filled open positions are closed on direction change. Mode-switch setting below does NOT control this."
               onChange={(checked) => update({ directionSwitchCloseLivePositions: checked })}
             />
-            <div className="mt-2 rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs font-bold uppercase text-muted">Auto / Manual / Recent mode switch (not BUY/SELL)</div>
+            <div className="mt-2 rounded-lg border border-line bg-slate-50 px-3 py-2 text-xs font-bold uppercase text-muted">Auto / Manual mode switch (not BUY/SELL)</div>
             <SettingCheck
               checked={Boolean(value?.modeSwitchClearPendingOrders)}
               label="On mode switch: clear pending"
-              text="Only for Auto/Manual/Recent mode changes. Does NOT run when you press BUY/SELL."
+              text="Only for Auto/Manual mode changes. Does NOT run when you press BUY/SELL."
               onChange={(checked) => update({ modeSwitchClearPendingOrders: checked })}
             />
             <SettingCheck
               checked={Boolean(value?.modeSwitchCloseLivePositions)}
               label="On mode switch: close live positions"
-              text="Only for Auto/Manual/Recent mode changes. Does NOT control BUY↔SELL direction switch."
+              text="Only for Auto/Manual mode changes. Does NOT control BUY↔SELL direction switch."
               onChange={(checked) => update({ modeSwitchCloseLivePositions: checked })}
             />
           </div>

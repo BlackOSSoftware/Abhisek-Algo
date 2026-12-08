@@ -152,7 +152,6 @@ async function refreshLiveDuringBatch(symbol: string) {
 }
 
 async function syncPendingGridToMarket(config: StrategyConfig, market: MarketState, tick: Tick, currentMode: Position["strategyMode"]) {
-  if (currentMode === "recent") return;
   const pendingPositions = store.listPositions("PENDING").filter((position) => position.symbol === config.symbol && positionMatchesMode(position, currentMode));
   for (const position of pendingPositions) {
     await refreshLiveDuringBatch(config.symbol);

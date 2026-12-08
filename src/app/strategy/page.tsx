@@ -2,7 +2,7 @@
 
 import { takeProfitDistance } from "@/lib/take-profit";
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Clock3, Percent, Plus, Save, Search, Target, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Percent, Plus, Save, Search, Target, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/trader/app-shell";
 import { SectionCard } from "@/components/trader/cards";
 import { normalizeConfig, useSnapshot } from "@/components/trader/use-snapshot";
@@ -153,33 +153,6 @@ export default function StrategyPage() {
 
                 <ControlGroup title="Stop Loss">
                   <div className="grid gap-2">
-                    <div className="flex flex-wrap gap-1.5">
-                      {STOP_LOSS_QUICK_OFFSETS.map((offset) => {
-                        const side = config.direction === "sell" ? "sell" : "buy";
-                        const label = side === "buy" ? `-${offset}` : `+${offset}`;
-                        return (
-                          <button
-                            key={offset}
-                            type="button"
-                            className={cn(
-                              "h-8 min-w-[3.25rem] rounded-md border px-2 text-xs font-bold transition disabled:opacity-50",
-                              side === "buy"
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                : "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                            )}
-                            disabled={!currentPrice}
-                            onClick={() => {
-                              if (!currentPrice) return;
-                              const next = side === "buy" ? currentPrice - offset : currentPrice + offset;
-                              if (next <= 0) return;
-                              patchConfig({ stopLoss: Number(next.toFixed(2)) });
-                            }}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
                     <NumericInput value={config.stopLoss} onChange={(value) => patchConfig({ stopLoss: value })} invalid={config.stopLoss <= 0} className="h-10 rounded-lg" />
                     {!stopLossReady && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700">Required before trading starts</div>}
                   </div>
@@ -197,7 +170,6 @@ export default function StrategyPage() {
                     >
                       <option value="auto">Auto</option>
                       <option value="manual">Manual</option>
-                      <option value="recent">Recent High / Low</option>
                     </select>
                   </label>
                   <label className="grid gap-1.5 text-sm font-bold text-muted">
@@ -222,28 +194,9 @@ export default function StrategyPage() {
                 <div className="mt-2 text-xs font-semibold text-muted">
                   Adaptive High: {previewMarket?.adaptiveHigh?.toFixed(2) ?? "-"} / Adaptive Low: {previewMarket?.adaptiveLow?.toFixed(2) ?? "-"}
                 </div>
-                {settings.adaptiveHighLowMode === "recent" && (
-                  <div className="mt-2 grid gap-1 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">
-                    <div>Previous day High: {previewMarket?.previousDayHigh?.toFixed(2) ?? "-"} · Low: {previewMarket?.previousDayLow?.toFixed(2) ?? "-"}</div>
-                    <div>Fixed grid reference High: {previewMarket?.adaptiveHigh?.toFixed(2) ?? "-"} · Low: {previewMarket?.adaptiveLow?.toFixed(2) ?? "-"}</div>
-                    <div>Today High: {previewMarket?.todayHigh?.toFixed(2) ?? "-"} · Low: {previewMarket?.todayLow?.toFixed(2) ?? "-"}</div>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <label className="grid gap-1 text-xs font-bold uppercase text-blue-800">
-                        <span>Market reset time</span>
-                        <input className={cn(inputClass, "h-10 rounded-lg")} type="time" value={settings.recentDailyResetTime} onChange={(event) => patchSettings({ recentDailyResetTime: event.target.value })} />
-                      </label>
-                      <label className="grid gap-1 text-xs font-bold uppercase text-blue-800">
-                        <span>Leg count (0 = auto)</span>
-                        <NumericInput value={settings.recentLegCount} onChange={(recentLegCount) => patchSettings({ recentLegCount: Math.max(0, Math.floor(recentLegCount)) })} invalid={settings.recentLegCount < 0} className="h-10 rounded-lg" />
-                      </label>
-                    </div>
-                    <div>LIMIT and STOP grids use fixed previous-day anchors. No touch, breakout, or reversal wait is required.</div>
-                    <div className="text-xs">At reset, open positions carry forward and occupied prices are skipped by the new grid.</div>
-                  </div>
-                )}
               </ControlGroup>
 
-              <div className="grid gap-3 xl:grid-cols-[1fr_1fr_1fr]">
+              <div className="grid gap-3 xl:grid-cols-2">
                 <ControlGroup title="Grid">
                   <GridButtons value={config.gridType} onChange={(value) => patchConfig({ gridType: value as StrategyConfig["gridType"] })} />
                   <div className="mt-3">
@@ -259,36 +212,22 @@ export default function StrategyPage() {
 
                 <ControlGroup title="Take Profit">
                   <GridButtons value={config.takeProfitType} onChange={(value) => patchConfig({ takeProfitType: value as StrategyConfig["takeProfitType"] })} />
-                  <div className="mt-3">
-                    <label className="text-sm font-bold text-muted">Per Leg TP</label>
-                    <div className="relative mt-1">
-                      <NumericInput value={config.individualTakeProfit} onChange={(value) => patchConfig({ individualTakeProfit: value })} invalid={config.individualTakeProfit <= 0} className="h-10 rounded-lg pr-12" />
-                      <span className="pointer-events-none absolute right-3 top-2.5 text-xs font-bold uppercase text-muted">{config.takeProfitType === "percentage" ? "%" : "pt"}</span>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="text-sm font-bold text-muted">Per Leg TP</label>
+                      <div className="relative mt-1">
+                        <NumericInput value={config.individualTakeProfit} onChange={(value) => patchConfig({ individualTakeProfit: value })} invalid={config.individualTakeProfit <= 0} className="h-10 rounded-lg pr-12" />
+                        <span className="pointer-events-none absolute right-3 top-2.5 text-xs font-bold uppercase text-muted">{config.takeProfitType === "percentage" ? "%" : "pt"}</span>
+                      </div>
+                      {config.takeProfitType === "percentage" && <p className="mt-1 text-xs text-muted">Percentage of each leg's entry price.</p>}
                     </div>
-                    {config.takeProfitType === "percentage" && <p className="mt-1 text-xs text-muted">Percentage of each leg's entry price.</p>}
-                  </div>
-                  <div className="mt-3">
-                    <label className="text-sm font-bold text-muted">All Day Profit</label>
-                    <div className="relative mt-1">
-                      <NumericInput value={config.dailyTakeProfit} onChange={(value) => patchConfig({ dailyTakeProfit: value })} invalid={config.dailyTakeProfit < 0} className="h-10 rounded-lg pr-12" />
-                      <span className="pointer-events-none absolute right-3 top-2.5 text-xs font-bold uppercase text-muted">USD</span>
-                    </div>
-                    <p className="mt-1 text-xs text-muted">0 = off. Hits target → clear pending + live together, then stop new trades for the day.</p>
-                  </div>
-                </ControlGroup>
-
-                <ControlGroup title="Force Exit">
-                  <div className="grid gap-3 sm:grid-cols-[110px_1fr]">
-                    <button
-                      type="button"
-                      className={cn("h-10 rounded-lg border text-sm font-bold transition", config.forceExitEnabled ? "border-emerald-600 bg-white text-emerald-700 shadow-sm" : "border-line bg-white text-ink hover:border-slate-400")}
-                      onClick={() => patchConfig({ forceExitEnabled: !config.forceExitEnabled })}
-                    >
-                      {config.forceExitEnabled ? "On" : "Off"}
-                    </button>
-                    <div className="relative">
-                      <Clock3 className="absolute left-3 top-2.5 text-muted" size={18} />
-                      <input className={cn(inputClass, "h-10 rounded-lg pl-10")} type="time" value={config.forceExitTime} onChange={(e) => patchConfig({ forceExitTime: e.target.value })} />
+                    <div>
+                      <label className="text-sm font-bold text-muted">All Day Profit</label>
+                      <div className="relative mt-1">
+                        <NumericInput value={config.dailyTakeProfit} onChange={(value) => patchConfig({ dailyTakeProfit: value })} invalid={config.dailyTakeProfit < 0} className="h-10 rounded-lg pr-12" />
+                        <span className="pointer-events-none absolute right-3 top-2.5 text-xs font-bold uppercase text-muted">USD</span>
+                      </div>
+                      <p className="mt-1 text-xs text-muted">0 = off. Hits target → clear pending + live, then stop new trades for the day.</p>
                     </div>
                   </div>
                 </ControlGroup>
@@ -674,7 +613,6 @@ function validateStrategyConfig(config: StrategyConfig, settings: AppSettings) {
   if (!config.legs.some((leg) => leg.enabled)) errors.push("At least one leg must be enabled.");
   const invalidLeg = config.legs.findIndex((leg) => leg.lotSize <= 0);
   if (invalidLeg >= 0) errors.push(`Leg ${invalidLeg + 1} lot size must be greater than 0.`);
-  if (!/^\d{2}:\d{2}$/.test(config.forceExitTime)) errors.push("Force exit time is invalid.");
   if (settings.adaptiveHighLowMode === "manual") {
     if (!settings.manualAdaptiveHigh) errors.push("Manual adaptive high is required.");
     if (!settings.manualAdaptiveLow) errors.push("Manual adaptive low is required.");

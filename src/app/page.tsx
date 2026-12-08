@@ -1,14 +1,14 @@
 "use client";
 
 import { takeProfitDistance } from "@/lib/take-profit";
-import { Activity, AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Clock3, Layers, TrendingDown, TrendingUp, X } from "lucide-react";
+import { Activity, AlertTriangle, ArrowDown, ArrowUp, Clock3, Layers, TrendingDown, TrendingUp, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "@/components/trader/app-shell";
 import { SectionCard } from "@/components/trader/cards";
 import { cn } from "@/components/ui";
 import { money, num } from "@/components/trader/format";
 import { useSnapshot } from "@/components/trader/use-snapshot";
-import type { AppSettings, BrokerPendingOrder, BrokerPosition, EntryStartGate, StrategyConfig, Tick } from "@/lib/types";
+import type { AppSettings, BrokerPendingOrder, BrokerPosition, EntryStartGate, StrategyConfig } from "@/lib/types";
 import { Loader } from "@/components/trader/loader";
 import { isEntrySideReady } from "@/lib/adaptive-market";
 
@@ -17,12 +17,10 @@ export default function DashboardPage() {
   const [switchingDirection, setSwitchingDirection] = useState(false);
   const [pendingDirection, setPendingDirection] = useState<"buy" | "sell" | null>(null);
   const tradePlan = useMemo(() => makeTradePlan(snapshot), [snapshot]);
-  const recentOrders = useMemo(() => makeRecentOrderRows(snapshot), [snapshot]);
-  const recentMode = snapshot?.settings.adaptiveHighLowMode === "recent";
   const visibleOpenRows = useMemo(() => tradePlan.filter((row) => row.status === "Open"), [tradePlan]);
-  const buyCount = recentMode ? recentOrders.filter((row) => row.side === "BUY").length : visibleOpenRows.filter((row) => row.side === "BUY").length;
-  const sellCount = recentMode ? recentOrders.filter((row) => row.side === "SELL").length : visibleOpenRows.filter((row) => row.side === "SELL").length;
-  const openLots = recentMode ? recentOrders.reduce((sum, row) => sum + row.lot, 0) : visibleOpenRows.reduce((sum, row) => sum + row.lot, 0);
+  const buyCount = visibleOpenRows.filter((row) => row.side === "BUY").length;
+  const sellCount = visibleOpenRows.filter((row) => row.side === "SELL").length;
+  const openLots = visibleOpenRows.reduce((sum, row) => sum + row.lot, 0);
 
   const dayOpen = snapshot?.market?.dayOpen;
   const currentPrice = snapshot?.tick ? snapshot.tick.last || (snapshot.tick.bid + snapshot.tick.ask) / 2 : undefined;
@@ -155,8 +153,8 @@ export default function DashboardPage() {
         >
           <div className="grid gap-4 xl:grid-cols-[1.35fr_0.65fr]">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-2">
-              <SmallMetric label="Adaptive High" value={snapshot?.market?.recentHighReady === false ? "Waiting" : num(snapshot?.market?.adaptiveHigh)} tone="green" pulse={highChanged} />
-              <SmallMetric label="Adaptive Low" value={snapshot?.market?.recentLowReady === false ? "Waiting" : num(snapshot?.market?.adaptiveLow)} tone="red" pulse={lowChanged} />
+              <SmallMetric label="Adaptive High" value={num(snapshot?.market?.adaptiveHigh)} tone="green" pulse={highChanged} />
+              <SmallMetric label="Adaptive Low" value={num(snapshot?.market?.adaptiveLow)} tone="red" pulse={lowChanged} />
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <SmallMetric label="Buy Legs" value={String(buyCount)} icon={<ArrowUp size={16} className="text-emerald-600" />} />
@@ -166,22 +164,6 @@ export default function DashboardPage() {
           </div>
         </SectionCard>
 
-        {snapshot?.settings.adaptiveHighLowMode === "recent" && (
-          <div className="grid gap-2 sm:grid-cols-2">
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-              <div className="font-bold">Recent High · BUY {snapshot.market?.recentHighReady ? "active" : "waiting for previous high"}</div>
-              <div>Previous day High: {num(snapshot.market?.previousDayHigh)} · Today High: {num(snapshot.market?.todayHigh)}</div>
-            </div>
-            <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
-              <div className="font-bold">Recent Low · SELL {snapshot.market?.recentLowReady ? "active" : "waiting for previous low"}</div>
-              <div>Previous day Low: {num(snapshot.market?.previousDayLow)} · Today Low: {num(snapshot.market?.todayLow)}</div>
-            </div>
-          </div>
-        )}
-
-        {recentMode && <RecentOrdersTable rows={recentOrders} />}
-
-        {!recentMode && (
         <SectionCard title="Trade Level Chart" action={<DirectionSwitch value={snapshot?.config.direction ?? "buy"} busy={switchingDirection || Boolean(pendingDirection)} onChange={requestDirectionSwitch} />}>
           <div className="grid gap-3 md:hidden">
             {tradePlan.map((row) => (
@@ -265,13 +247,9 @@ export default function DashboardPage() {
             </table>
           </div>
         </SectionCard>
-        )}
 
         <SectionCard title="Risk Controls">
-          <div className="grid gap-3 lg:grid-cols-2">
-            <StopLossCard snapshot={snapshot} onUpdated={reload} />
-            <ForceExitCard snapshot={snapshot} onUpdated={reload} />
-          </div>
+          <StopLossCard snapshot={snapshot} onUpdated={reload} />
         </SectionCard>
       </div>
     </AppShell>
@@ -789,70 +767,6 @@ function StopLossCard({ snapshot, onUpdated }: { snapshot: ReturnType<typeof use
   );
 }
 
-function ForceExitCard({ snapshot, onUpdated }: { snapshot: ReturnType<typeof useSnapshot>["snapshot"]; onUpdated: () => void }) {
-  const config = snapshot?.config;
-  const enabled = Boolean(config?.forceExitEnabled);
-  const seconds = snapshot?.status.forceExitCountdownSeconds ?? 0;
-  const countdown = enabled ? formatCountdown(seconds) : "Off";
-
-  async function patchForceExit(patch: Partial<NonNullable<typeof config>>) {
-    if (!config) return;
-    await fetch("/api/config", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...config, ...patch })
-    });
-    onUpdated();
-  }
-
-  return (
-    <div className="rounded-lg border border-line bg-slate-50 px-3 py-3">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-xs font-bold uppercase text-muted">Force Exit</div>
-          <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
-            <span className="text-xl font-semibold">{config?.forceExitTime ?? "--:--"}</span>
-            <span className="text-xs font-bold text-muted">{countdown}</span>
-          </div>
-        </div>
-        <button
-          type="button"
-          className={enabled ? "h-8 rounded-md border border-emerald-300 bg-white px-2 text-xs font-bold text-emerald-700" : "h-8 rounded-md border border-slate-300 bg-white px-2 text-xs font-bold text-slate-600"}
-          onClick={() => patchForceExit({ forceExitEnabled: !enabled })}
-        >
-          {enabled ? "On" : "Off"}
-        </button>
-      </div>
-      <div className="mt-2 flex gap-2">
-        <button
-          type="button"
-          className={enabled ? "h-8 flex-1 rounded-md border border-emerald-300 bg-white px-2 text-xs font-bold text-emerald-700" : "h-8 flex-1 rounded-md border border-line bg-white px-2 text-xs font-bold text-muted"}
-          onClick={() => patchForceExit({ forceExitType: "auto", forceExitEnabled: true })}
-        >
-          Enable
-        </button>
-        <button
-          type="button"
-          className={!enabled ? "h-8 flex-1 rounded-md border border-rose-300 bg-white px-2 text-xs font-bold text-rose-700" : "h-8 flex-1 rounded-md border border-line bg-white px-2 text-xs font-bold text-muted"}
-          onClick={() => patchForceExit({ forceExitEnabled: false })}
-        >
-          Disable
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function formatCountdown(seconds: number) {
-  if (seconds <= 0) return "Due now";
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = seconds % 60;
-  if (h > 0) return `${h}h ${m}m left`;
-  if (m > 0) return `${m}m ${s}s left`;
-  return `${s}s left`;
-}
-
 function DirectionSwitch({ value, busy, onChange }: { value: "buy" | "sell" | "both"; busy: boolean; onChange: (value: "buy" | "sell") => void }) {
   const selected = value === "sell" ? "sell" : "buy";
   return (
@@ -875,260 +789,6 @@ function DirectionSwitch({ value, busy, onChange }: { value: "buy" | "sell" | "b
       </button>
     </div>
   );
-}
-
-type RecentOrderRow = {
-  key: string;
-  levelIndex?: number;
-  side: "BUY" | "SELL";
-  orderType: "BUY LIMIT" | "BUY STOP" | "SELL LIMIT" | "SELL STOP" | "BUY POSITION" | "SELL POSITION";
-  price: number;
-  lot: number;
-  stopLoss?: number;
-  takeProfit?: number;
-  status: "Pending" | "Open";
-  ticket?: string;
-  time?: string;
-  sourceMode: string;
-};
-
-type RecentOrderSortKey = "level" | "source" | "orderType" | "entry" | "lot" | "sl" | "tp" | "status" | "ticket" | "placed";
-type SortDirection = "asc" | "desc";
-
-function RecentOrdersTable({ rows }: { rows: RecentOrderRow[] }) {
-  const [sortKey, setSortKey] = useState<RecentOrderSortKey>("level");
-  const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
-  const sortedRows = useMemo(() => sortRecentOrderRows(rows, sortKey, sortDirection), [rows, sortKey, sortDirection]);
-
-  function setSort(nextKey: RecentOrderSortKey) {
-    if (nextKey === sortKey) {
-      setSortDirection((current) => current === "asc" ? "desc" : "asc");
-      return;
-    }
-    setSortKey(nextKey);
-    setSortDirection("asc");
-  }
-
-  return (
-    <SectionCard title="Recent High / Low Orders" subtitle="Live Recent-mode orders currently tracked in MT5.">
-      <div className="grid gap-2 md:hidden">
-        {sortedRows.map((row) => (
-          <div key={row.key} className="rounded-lg border border-line bg-white p-3">
-            <div className="flex items-center justify-between gap-3">
-              <div className={row.side === "BUY" ? "font-bold text-emerald-700" : "font-bold text-rose-700"}>{row.orderType}</div>
-              <span className={statusClass(row.status)}>{row.status}</span>
-            </div>
-            <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
-              <RecentOrderValue label="Source" value={row.sourceMode} />
-              <RecentOrderValue label="Entry" value={row.price.toFixed(2)} />
-              <RecentOrderValue label="Lot" value={row.lot.toFixed(2)} />
-              <RecentOrderValue label="SL" value={formatOptionalPrice(row.stopLoss)} />
-              <RecentOrderValue label="TP" value={formatOptionalPrice(row.takeProfit)} />
-            </div>
-            <div className="mt-3 break-all text-xs font-semibold text-muted">Ticket: {row.ticket ?? "Syncing"}{row.time ? ` · ${formatOrderTime(row.time)}` : ""}</div>
-          </div>
-        ))}
-        {sortedRows.length === 0 && <div className="rounded-lg border border-dashed border-line bg-white p-4 text-center text-sm font-medium text-muted">No Recent-mode pending or open orders.</div>}
-      </div>
-      <div className="hidden max-h-[420px] overflow-auto rounded-xl border border-line bg-white md:block">
-        <table className="w-full min-w-[1020px] border-collapse text-sm">
-          <thead className="sticky top-0 bg-slate-100 text-left text-xs font-bold uppercase text-muted">
-            <tr>
-              <RecentOrderSortableHeader label="Level" sortKey="level" activeKey={sortKey} direction={sortDirection} onSort={setSort} />
-              <RecentOrderSortableHeader label="Source" sortKey="source" activeKey={sortKey} direction={sortDirection} onSort={setSort} />
-              <RecentOrderSortableHeader label="Order Type" sortKey="orderType" activeKey={sortKey} direction={sortDirection} onSort={setSort} />
-              <RecentOrderSortableHeader label="Entry" sortKey="entry" activeKey={sortKey} direction={sortDirection} onSort={setSort} />
-              <RecentOrderSortableHeader label="Lot" sortKey="lot" activeKey={sortKey} direction={sortDirection} onSort={setSort} />
-              <RecentOrderSortableHeader label="SL" sortKey="sl" activeKey={sortKey} direction={sortDirection} onSort={setSort} />
-              <RecentOrderSortableHeader label="TP" sortKey="tp" activeKey={sortKey} direction={sortDirection} onSort={setSort} />
-              <RecentOrderSortableHeader label="Status" sortKey="status" activeKey={sortKey} direction={sortDirection} onSort={setSort} />
-              <RecentOrderSortableHeader label="Ticket" sortKey="ticket" activeKey={sortKey} direction={sortDirection} onSort={setSort} />
-              <RecentOrderSortableHeader label="Placed" sortKey="placed" activeKey={sortKey} direction={sortDirection} onSort={setSort} />
-            </tr>
-          </thead>
-          <tbody>
-            {sortedRows.map((row) => (
-              <tr key={row.key} className="border-t border-line hover:bg-slate-50">
-                <td className="px-4 py-3 font-bold">{row.levelIndex === undefined ? "-" : row.levelIndex > 0 ? `+${row.levelIndex}` : row.levelIndex}</td>
-                <td className="px-4 py-3"><span className={sourceModeClass(row.sourceMode)}>{row.sourceMode}</span></td>
-                <td className={row.side === "BUY" ? "px-4 py-3 font-bold text-emerald-700" : "px-4 py-3 font-bold text-rose-700"}>{row.orderType}</td>
-                <td className="px-4 py-3 font-semibold">{row.price.toFixed(2)}</td>
-                <td className="px-4 py-3 font-semibold">{row.lot.toFixed(2)}</td>
-                <td className="px-4 py-3">{formatOptionalPrice(row.stopLoss)}</td>
-                <td className="px-4 py-3">{formatOptionalPrice(row.takeProfit)}</td>
-                <td className="px-4 py-3"><span className={statusClass(row.status)}>{row.status}</span></td>
-                <td className="px-4 py-3 font-mono text-xs">{row.ticket ?? "Syncing"}</td>
-                <td className="px-4 py-3 text-xs font-semibold text-muted">{row.time ? formatOrderTime(row.time) : "-"}</td>
-              </tr>
-            ))}
-            {sortedRows.length === 0 && <tr><td className="px-4 py-6 text-center font-medium text-muted" colSpan={10}>No Recent-mode pending or open orders.</td></tr>}
-          </tbody>
-        </table>
-      </div>
-    </SectionCard>
-  );
-}
-
-function RecentOrderSortableHeader({
-  label,
-  sortKey,
-  activeKey,
-  direction,
-  onSort
-}: {
-  label: string;
-  sortKey: RecentOrderSortKey;
-  activeKey: RecentOrderSortKey;
-  direction: SortDirection;
-  onSort: (key: RecentOrderSortKey) => void;
-}) {
-  const active = sortKey === activeKey;
-  return (
-    <th className="px-2 py-2">
-      <button
-        type="button"
-        className={cn("flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs font-bold uppercase transition hover:bg-white hover:text-slate-900", active && "bg-white text-slate-900 shadow-sm")}
-        onClick={() => onSort(sortKey)}
-        title={`Sort by ${label}`}
-      >
-        <span>{label}</span>
-        <ArrowUpDown size={13} className={active ? "text-blue-600" : "text-slate-400"} />
-        {active && <span className="text-[10px] text-blue-600">{direction === "asc" ? "ASC" : "DESC"}</span>}
-      </button>
-    </th>
-  );
-}
-
-function RecentOrderValue({ label, value }: { label: string; value: string }) {
-  return <div className="rounded-md border border-line bg-slate-50 px-2 py-1.5"><div className="text-[10px] font-bold uppercase text-muted">{label}</div><div className="font-semibold">{value}</div></div>;
-}
-
-function sortRecentOrderRows(rows: RecentOrderRow[], sortKey: RecentOrderSortKey, direction: SortDirection) {
-  const sign = direction === "asc" ? 1 : -1;
-  return [...rows].sort((left, right) => {
-    const compared = compareRecentOrderValues(recentOrderSortValue(left, sortKey), recentOrderSortValue(right, sortKey));
-    if (compared !== 0) return compared * sign;
-    return left.key.localeCompare(right.key);
-  });
-}
-
-function recentOrderSortValue(row: RecentOrderRow, sortKey: RecentOrderSortKey) {
-  if (sortKey === "level") return row.levelIndex ?? Number.POSITIVE_INFINITY;
-  if (sortKey === "source") return row.sourceMode;
-  if (sortKey === "orderType") return row.orderType;
-  if (sortKey === "entry") return row.price;
-  if (sortKey === "lot") return row.lot;
-  if (sortKey === "sl") return row.stopLoss ?? Number.POSITIVE_INFINITY;
-  if (sortKey === "tp") return row.takeProfit ?? Number.POSITIVE_INFINITY;
-  if (sortKey === "status") return row.status;
-  if (sortKey === "ticket") return row.ticket ?? "";
-  return row.time ? Date.parse(row.time) : Number.POSITIVE_INFINITY;
-}
-
-function compareRecentOrderValues(left: string | number, right: string | number) {
-  if (typeof left === "number" && typeof right === "number") return left - right;
-  return String(left).localeCompare(String(right), undefined, { numeric: true, sensitivity: "base" });
-}
-
-function makeRecentOrderRows(snapshot: ReturnType<typeof useSnapshot>["snapshot"]): RecentOrderRow[] {
-  if (!snapshot?.config || snapshot.settings.adaptiveHighLowMode !== "recent") return [];
-  const pendingByTicket = new Map(snapshot.brokerPendingOrders.map((order) => [order.brokerOrderId, order]));
-  const openByTicket = new Map<string, (typeof snapshot.brokerPositions)[number]>();
-  for (const position of snapshot.brokerPositions) {
-    openByTicket.set(position.brokerOrderId, position);
-    if (position.positionIdentifier) openByTicket.set(position.positionIdentifier, position);
-  }
-  const representedTickets = new Set<string>();
-  const rows: RecentOrderRow[] = snapshot.positions
-    .filter((position) => (position.status === "OPEN" || position.status === "PENDING") && positionMatchesMode(position, snapshot.settings.adaptiveHighLowMode))
-    .map((position) => {
-      const pending = position.brokerOrderId ? pendingByTicket.get(position.brokerOrderId) : undefined;
-      const open = position.brokerOrderId ? openByTicket.get(position.brokerOrderId) : undefined;
-      if (position.brokerOrderId) representedTickets.add(position.brokerOrderId);
-      const status = position.status === "OPEN" ? "Open" as const : "Pending" as const;
-      const price = pending?.price ?? open?.entryPrice ?? position.levelPrice;
-      return {
-        key: `local-${position.id}`,
-        levelIndex: position.levelIndex,
-        sourceMode: orderSourceMode(position.strategyMode, snapshot.settings.adaptiveHighLowMode),
-        side: position.side,
-        orderType: status === "Open" ? `${position.side} POSITION` : brokerOrderType(position.side, pending?.orderType, price, snapshot.tick),
-        price,
-        lot: pending?.volume ?? open?.volume ?? position.volume,
-        stopLoss: pending?.stopLoss ?? open?.stopLoss,
-        takeProfit: pending?.takeProfit ?? open?.takeProfit ?? recentTakeProfit(snapshot.config, position.side, price),
-        status,
-        ticket: position.brokerOrderId,
-        time: pending?.placedAt ?? open?.openedAt ?? position.openedAt
-      };
-    });
-
-  for (const pending of snapshot.brokerPendingOrders) {
-    if (representedTickets.has(pending.brokerOrderId)) continue;
-    if (!brokerOrderMatchesMode(pending, snapshot.settings.adaptiveHighLowMode)) continue;
-    rows.push({
-      key: `broker-${pending.brokerOrderId}`,
-      sourceMode: "Untracked",
-      side: pending.side,
-      orderType: brokerOrderType(pending.side, pending.orderType, pending.price, snapshot.tick),
-      price: pending.price,
-      lot: pending.volume,
-      stopLoss: pending.stopLoss,
-      takeProfit: pending.takeProfit,
-      status: "Pending",
-      ticket: pending.brokerOrderId,
-      time: pending.placedAt
-    });
-  }
-  return rows.sort((left, right) => Date.parse(right.time ?? "") - Date.parse(left.time ?? ""));
-}
-
-function brokerOrderMatchesMode(order: { side: "BUY" | "SELL"; comment: string }, currentMode: AppSettings["adaptiveHighLowMode"]) {
-  const parsed = brokerCommentLevel(order.comment, order.side);
-  return !parsed?.mode || parsed.mode === currentMode;
-}
-
-function orderSourceMode(mode: AppSettings["adaptiveHighLowMode"] | undefined, currentMode: AppSettings["adaptiveHighLowMode"]) {
-  if (!mode) return "Unknown";
-  const label = modeLabel(mode);
-  return mode === currentMode ? `Current ${label}` : `Old ${label}`;
-}
-
-function modeLabel(mode: AppSettings["adaptiveHighLowMode"]) {
-  if (mode === "auto") return "Auto";
-  if (mode === "manual") return "Manual";
-  return "Recent";
-}
-
-function sourceModeClass(sourceMode: string) {
-  if (sourceMode.startsWith("Current")) return "rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-700";
-  if (sourceMode.startsWith("Old")) return "rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-700";
-  return "rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-bold text-slate-600";
-}
-
-function brokerOrderType(side: "BUY" | "SELL", rawType: string | undefined, levelPrice: number, tick: Tick | null | undefined): RecentOrderRow["orderType"] {
-  const type = Number(rawType);
-  if (type === 2) return "BUY LIMIT";
-  if (type === 3) return "SELL LIMIT";
-  if (type === 4 || type === 6) return "BUY STOP";
-  if (type === 5 || type === 7) return "SELL STOP";
-  const price = tick ? tick.last || (tick.bid + tick.ask) / 2 : levelPrice;
-  if (side === "BUY") return levelPrice < price ? "BUY LIMIT" : "BUY STOP";
-  return levelPrice > price ? "SELL LIMIT" : "SELL STOP";
-}
-
-function recentTakeProfit(config: StrategyConfig, side: "BUY" | "SELL", price: number) {
-  const distance = takeProfitDistance(config, price);
-  return side === "BUY" ? price + distance : price - distance;
-}
-
-function formatOptionalPrice(value: number | undefined) {
-  return value && Number.isFinite(value) ? value.toFixed(2) : "-";
-}
-
-function formatOrderTime(value: string) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
 type TradePlanRow = {
@@ -1294,7 +954,6 @@ function brokerCommentLevel(comment: string, side: "BUY" | "SELL") {
 function modeFromCommentCode(code: string): AppSettings["adaptiveHighLowMode"] | undefined {
   if (code === "a") return "auto";
   if (code === "m") return "manual";
-  if (code === "r") return "recent";
   return undefined;
 }
 

@@ -31,9 +31,6 @@ export const configSchema = z.object({
   maxLots: z.coerce.number().positive(),
   tradingStartTime: z.string().regex(/^\d{2}:\d{2}$/),
   tradingEndTime: z.string().regex(/^\d{2}:\d{2}$/),
-  forceExitTime: z.string().regex(/^\d{2}:\d{2}$/),
-  forceExitEnabled: z.coerce.boolean(),
-  forceExitType: z.enum(["auto", "manual", "hybrid"]),
   entryCutoffTime: z.string().regex(/^\d{2}:\d{2}$/),
   enableReEntry: z.coerce.boolean(),
   enableNewsFilter: z.coerce.boolean(),
@@ -55,12 +52,10 @@ export const settingsSchema = z.object({
   directionSwitchCloseLivePositions: z.coerce.boolean(),
   modeSwitchClearPendingOrders: z.coerce.boolean().default(true),
   modeSwitchCloseLivePositions: z.coerce.boolean().default(false),
-  adaptiveHighLowMode: z.enum(["auto", "manual", "recent"]),
+  adaptiveHighLowMode: z.enum(["auto", "manual"]),
   manualAdaptiveHigh: optionalPositiveNumber(),
   manualAdaptiveLow: optionalPositiveNumber(),
-  adaptiveDailyResetTime: z.string().regex(/^\d{2}:\d{2}$/),
-  recentDailyResetTime: z.string().regex(/^\d{2}:\d{2}$/),
-  recentLegCount: z.coerce.number().int().min(0).max(200)
+  adaptiveDailyResetTime: z.string().regex(/^\d{2}:\d{2}$/)
 }).superRefine((settings, ctx) => {
   if (settings.adaptiveHighLowMode !== "manual") return;
   if (settings.manualAdaptiveHigh === undefined || settings.manualAdaptiveHigh === null) {

@@ -140,8 +140,7 @@ function testConfig(direction: "buy" | "sell"): StrategyConfig {
     maxLegs: 3,
     legs: Array.from({ length: 3 }, () => ({ enabled: true, lotSize: 0.01 })),
     stopLoss: direction === "buy" ? 90 : 110,
-    enableSpreadFilter: false,
-    forceExitEnabled: false
+    enableSpreadFilter: false
   };
 }
 
@@ -185,7 +184,7 @@ for (const side of ["BUY", "SELL"] as const) {
 }
 
 test("hard stop loss ignores opposite-side leftovers after direction switch", () => {
-  const config = { ...testConfig("buy"), stopLoss: 90, forceExitEnabled: false, enableSpreadFilter: false };
+  const config = { ...testConfig("buy"), stopLoss: 90, enableSpreadFilter: false };
   const leftoverSell = { ...pending("SELL", 1, 105), status: "OPEN" as const, entryPrice: 105 };
   const result = evaluateStrategy({
     config,
@@ -200,7 +199,7 @@ test("hard stop loss ignores opposite-side leftovers after direction switch", ()
 });
 
 test("hard stop loss still closes matching-side opens", () => {
-  const config = { ...testConfig("buy"), stopLoss: 101, forceExitEnabled: false, enableSpreadFilter: false };
+  const config = { ...testConfig("buy"), stopLoss: 101, enableSpreadFilter: false };
   const openBuy = { ...pending("BUY", 1, 110), status: "OPEN" as const, entryPrice: 110 };
   const result = evaluateStrategy({
     config,
@@ -215,7 +214,7 @@ test("hard stop loss still closes matching-side opens", () => {
 });
 
 test("daily take profit clears basket and locks the day without per-leg closes", () => {
-  const config = { ...testConfig("sell"), dailyTakeProfit: 50, individualTakeProfit: 5, forceExitEnabled: false, enableSpreadFilter: false };
+  const config = { ...testConfig("sell"), dailyTakeProfit: 50, individualTakeProfit: 5, enableSpreadFilter: false };
   const position = { ...pending("SELL", 1, 105), status: "OPEN" as const, entryPrice: 105 };
   const result = evaluateStrategy({
     config,
@@ -233,7 +232,7 @@ test("daily take profit clears basket and locks the day without per-leg closes",
 });
 
 test("daily take profit stays idle below target", () => {
-  const config = { ...testConfig("sell"), dailyTakeProfit: 50, forceExitEnabled: false, enableSpreadFilter: false };
+  const config = { ...testConfig("sell"), dailyTakeProfit: 50, enableSpreadFilter: false };
   const result = evaluateStrategy({
     config,
     market: testMarket(),

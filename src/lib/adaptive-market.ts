@@ -11,15 +11,6 @@ export function resolveAdaptiveMarket(rawMarket: MarketState, settings: AppSetti
     recentLowReady: undefined
   };
   if (settings.adaptiveHighLowMode === "auto") return market;
-  if (settings.adaptiveHighLowMode === "recent") {
-    return {
-      ...market,
-      adaptiveHigh: isPositiveNumber(rawMarket.previousDayHigh) ? rawMarket.previousDayHigh : market.adaptiveHigh,
-      adaptiveLow: isPositiveNumber(rawMarket.previousDayLow) ? rawMarket.previousDayLow : market.adaptiveLow,
-      recentHighReady: isPositiveNumber(rawMarket.previousDayHigh),
-      recentLowReady: isPositiveNumber(rawMarket.previousDayLow)
-    };
-  }
 
   const manualHigh = settings.manualAdaptiveHigh;
   const manualLow = settings.manualAdaptiveLow;
@@ -44,15 +35,6 @@ export function resolveSessionAdaptiveMarket(
   settings: AppSettings,
   now = new Date()
 ): { market: MarketState; resetTriggered: boolean } {
-  if (settings.adaptiveHighLowMode === "recent") {
-    const resetTime = settings.recentDailyResetTime || "03:30";
-    const resetSession = resetSessionKey(resetTime, now);
-    const market = resolveAdaptiveMarket(rawMarket, settings);
-    return {
-      market: { ...market, day: resetSession, resetSession, resetTime },
-      resetTriggered: didSessionReset(previousMarket, resetSession, resetTime)
-    };
-  }
   if (settings.adaptiveHighLowMode !== "auto") {
     return { market: resolveAdaptiveMarket(rawMarket, settings), resetTriggered: false };
   }

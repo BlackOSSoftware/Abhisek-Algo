@@ -121,6 +121,24 @@ migrateLevelIdentity();
 refreshOpenLevelReservations();
 pruneEvents();
 
+function stripRemovedConfigFields(config: StrategyConfig): StrategyConfig {
+  const cleaned = { ...config } as StrategyConfig & Record<string, unknown>;
+  delete cleaned.forceExitTime;
+  delete cleaned.forceExitEnabled;
+  delete cleaned.forceExitType;
+  return cleaned;
+}
+
+function stripRemovedSettingsFields(settings: AppSettings): AppSettings {
+  const cleaned = { ...settings } as AppSettings & Record<string, unknown>;
+  delete cleaned.recentDailyResetTime;
+  delete cleaned.recentLegCount;
+  if (cleaned.adaptiveHighLowMode !== "auto" && cleaned.adaptiveHighLowMode !== "manual") {
+    cleaned.adaptiveHighLowMode = "auto";
+  }
+  return cleaned;
+}
+
 function now() {
   return new Date().toISOString();
 }
@@ -149,19 +167,21 @@ function getUpdatedAt(key: string) {
 export const store = {
   getConfig(): StrategyConfig {
     const config = getJson<StrategyConfig>("config", defaultConfig);
-    return { ...defaultConfig, ...config };
+    return stripRemovedConfigFields({ ...defaultConfig, ...config });
   },
   setConfig(config: StrategyConfig) {
-    setJson("config", config);
-    this.event("CONFIG_UPDATED", config);
+    const cleaned = stripRemovedConfigFields(config);
+    setJson("config", cleaned);
+    this.event("CONFIG_UPDATED", cleaned);
   },
   getSettings(): AppSettings {
     const settings = getJson<AppSettings>("settings", defaultSettings);
-    return { ...defaultSettings, ...settings };
+    return stripRemovedSettingsFields({ ...defaultSettings, ...settings });
   },
   setSettings(settings: AppSettings) {
-    setJson("settings", settings);
-    this.event("SETTINGS_UPDATED", settings);
+    const cleaned = stripRemovedSettingsFields(settings);
+    setJson("settings", cleaned);
+    this.event("SETTINGS_UPDATED", cleaned);
   },
   getMarket(): MarketState | null {
     return getJson<MarketState | null>("market", null);

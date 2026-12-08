@@ -1,7 +1,6 @@
 export type DirectionMode = "buy" | "sell" | "both";
 export type GridType = "points" | "percentage";
 export type LotMode = "fixed" | "incremental" | "multiplier" | "risk";
-export type ForceExitType = "auto" | "manual" | "hybrid";
 export type Side = "BUY" | "SELL";
 export type OrderStatus = "OPEN" | "PENDING" | "CLOSED" | "REJECTED";
 export type IntentAction = "OPEN" | "CLOSE" | "CLOSE_ALL" | "DISABLE_DAY";
@@ -32,9 +31,6 @@ export interface StrategyConfig {
   maxLots: number;
   tradingStartTime: string;
   tradingEndTime: string;
-  forceExitTime: string;
-  forceExitEnabled: boolean;
-  forceExitType: ForceExitType;
   entryCutoffTime: string;
   enableReEntry: boolean;
   enableNewsFilter: boolean;
@@ -174,12 +170,10 @@ export interface AppSettings {
   directionSwitchCloseLivePositions: boolean;
   modeSwitchClearPendingOrders: boolean;
   modeSwitchCloseLivePositions: boolean;
-  adaptiveHighLowMode: "auto" | "manual" | "recent";
+  adaptiveHighLowMode: "auto" | "manual";
   manualAdaptiveHigh?: number | null;
   manualAdaptiveLow?: number | null;
   adaptiveDailyResetTime: string;
-  recentDailyResetTime: string;
-  recentLegCount: number;
 }
 
 export interface DashboardSnapshot {
@@ -209,7 +203,6 @@ export interface DashboardSnapshot {
     state?: "starting" | "connected" | "stale" | "offline";
     tickAgeSeconds?: number;
     canEnter: boolean;
-    forceExitCountdownSeconds: number;
     message: string;
   };
 }
