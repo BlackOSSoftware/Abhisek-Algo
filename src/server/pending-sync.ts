@@ -20,6 +20,7 @@ export function shouldCancelPendingOnAdaptiveSync(input: {
   triggerPrice: number;
 }) {
   if (!input.legEnabled) return true;
+  if (!Number.isFinite(input.nextLevelPrice) || input.nextLevelPrice <= 0) return true;
   const levelMoved = Math.abs(input.nextLevelPrice - input.currentLevelPrice) > 1e-8;
   if (!levelMoved) return false;
   return !isPendingWaiting(input.side, input.nextLevelPrice, input.triggerPrice);

@@ -180,6 +180,15 @@ def filling_modes(symbol):
     requested = os.getenv("MT5_FILLING_MODE", "auto").upper()
     if requested != "AUTO":
         return [filling_mode(symbol)]
+    info = mt5.symbol_info(symbol)
+    mask = getattr(info, "filling_mode", 0) if info is not None else 0
+    modes = []
+    if mask & 2:  # SYMBOL_FILLING_IOC
+        modes.append(mt5.ORDER_FILLING_IOC)
+    if mask & 1:  # SYMBOL_FILLING_FOK
+        modes.append(mt5.ORDER_FILLING_FOK)
+    if modes:
+        return modes
     return [mt5.ORDER_FILLING_IOC, mt5.ORDER_FILLING_FOK, mt5.ORDER_FILLING_RETURN]
 
 
@@ -321,7 +330,7 @@ def strategy_floating_pnl():
 
 
 def daily_realized_pnl():
-    """Sum today's closed deal P/L for this strategy magic (IST trading day)."""
+    """Sum today's closed deal P/L for positions opened today (IST trading day) for this strategy magic."""
     _day, start_utc, now_utc = ist_day_bounds()
     deals = mt5.history_deals_get(start_utc, now_utc)
     if deals is None:
@@ -333,11 +342,24 @@ def daily_realized_pnl():
         getattr(mt5, "DEAL_TYPE_CORRECTION", 5),
         getattr(mt5, "DEAL_TYPE_BONUS", 6),
     }
+    entry_in_types = {
+        getattr(mt5, "DEAL_ENTRY_IN", 0),
+        getattr(mt5, "DEAL_ENTRY_INOUT", 2),
+    }
+    today_opened_positions = {
+        getattr(deal, "position_id", 0)
+        for deal in deals
+        if getattr(deal, "magic", 0) == MAGIC
+        and getattr(deal, "entry", None) in entry_in_types
+        and getattr(deal, "position_id", 0) > 0
+    }
     total = 0.0
     for deal in deals:
         if getattr(deal, "magic", 0) != MAGIC:
             continue
         if getattr(deal, "type", None) in skip_types:
+            continue
+        if getattr(deal, "position_id", 0) not in today_opened_positions:
             continue
         total += float(getattr(deal, "profit", 0) or 0)
         total += float(getattr(deal, "swap", 0) or 0)

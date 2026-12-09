@@ -152,6 +152,11 @@ function entryIntents(
     const legConfig = config.legs?.[levelIndex - 1];
     if (legConfig && !legConfig.enabled) continue;
     const levelPrice = side === "BUY" ? anchor - levelIndex * distance : anchor + levelIndex * distance;
+    if (!Number.isFinite(levelPrice) || levelPrice <= 0) continue;
+    if (config.stopLoss > 0) {
+      if (side === "BUY" && levelPrice <= config.stopLoss) continue;
+      if (side === "SELL" && levelPrice >= config.stopLoss) continue;
+    }
     if (active.some((p) => isSameGridLevel(p, side, levelIndex, levelPrice))) continue;
     const levelIsWaiting = side === "BUY" ? levelPrice < price : levelPrice > price;
     if (!levelIsWaiting) continue;
@@ -213,6 +218,7 @@ function reachedLevelsAtStart(config: StrategyConfig, side: Side, anchor: number
     const legConfig = config.legs?.[levelIndex - 1];
     if (legConfig && !legConfig.enabled) continue;
     const levelPrice = side === "BUY" ? anchor - levelIndex * distance : anchor + levelIndex * distance;
+    if (!Number.isFinite(levelPrice) || levelPrice <= 0) continue;
     const reached = side === "BUY" ? price <= levelPrice : price >= levelPrice;
     if (reached) lockedLevels.push({ side, levelIndex });
   }

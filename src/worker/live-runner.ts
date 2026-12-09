@@ -203,7 +203,11 @@ async function syncPendingGridToMarket(config: StrategyConfig, market: MarketSta
           levelIndex: position.levelIndex,
           oldLevelPrice: position.levelPrice,
           nextLevelPrice,
-          reason: leg?.enabled ? "New adaptive level already reached" : "Leg disabled"
+          reason: !leg?.enabled
+            ? "Leg disabled"
+            : !Number.isFinite(nextLevelPrice) || nextLevelPrice <= 0
+              ? "New adaptive level is <= 0"
+              : "New adaptive level already reached"
         });
         continue;
       }

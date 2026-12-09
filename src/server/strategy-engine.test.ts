@@ -245,3 +245,29 @@ test("daily take profit stays idle below target", () => {
   assert.equal(result.intents.some((intent) => intent.reason === "Daily take profit reached"), false);
   assert.equal(result.intents.some((intent) => intent.action === "DISABLE_DAY"), false);
 });
+
+test("BUY grid skips legs at or below 0 and still opens valid legs", () => {
+  const config = {
+    ...testConfig("buy"),
+    gridDistance: 40,
+    maxLegs: 5,
+    stopLoss: 0,
+    legs: Array.from({ length: 5 }, (_, index) => ({ level: index + 1, enabled: true, lotSize: 0.01 }))
+  };
+  const market = testMarket(); // adaptiveHigh = 100
+  // Leg 1 = 60, Leg 2 = 20, Leg 3 = -20 (skip), Leg 4 = -60 (skip), Leg 5 = -100 (skip)
+  assert.deepEqual(openLevels(config, market, null, tickAt(99)), [1, 2]);
+});
+
+test("grid skips legs at or beyond hard stop loss", () => {
+  const config = {
+    ...testConfig("buy"),
+    gridDistance: 10,
+    maxLegs: 5,
+    stopLoss: 75,
+    legs: Array.from({ length: 5 }, (_, index) => ({ level: index + 1, enabled: true, lotSize: 0.01 }))
+  };
+  const market = testMarket(); // adaptiveHigh = 100
+  // Leg 1 = 90, Leg 2 = 80, Leg 3 = 70 (<= SL 75, skip)
+  assert.deepEqual(openLevels(config, market, null, tickAt(99)), [1, 2]);
+});
