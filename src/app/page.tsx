@@ -839,7 +839,7 @@ function makeTradePlan(snapshot: ReturnType<typeof useSnapshot>["snapshot"]) {
       const active = activePositions.find((p) => p.side === side && p.levelIndex === legNumber && priceClose(p.levelPrice, entry));
       const brokerOpen = snapshot.brokerPositions.find((position) => isBrokerPositionForLevel(position, side, legNumber, entry, snapshot.settings.adaptiveHighLowMode));
       const brokerPending = snapshot.brokerPendingOrders.find((order) => isBrokerPendingForLevel(order, side, legNumber, entry, snapshot.settings.adaptiveHighLowMode));
-      const oldConceptActive = activePositions.find((p) => p.side === side && ((p.levelIndex !== legNumber && priceClose(p.levelPrice, entry)) || (p.levelIndex === legNumber && !priceClose(p.levelPrice, entry))));
+      const oldConceptActive = activePositions.find((p) => p.side === side && p.levelIndex !== legNumber && priceClose(p.levelPrice, entry));
       const oldConceptBrokerOpen = snapshot.brokerPositions.find((position) => isBrokerOldConceptForLevel(position, side, legNumber, entry, position.entryPrice, currentMode));
       const oldConceptBrokerPending = snapshot.brokerPendingOrders.find((order) => isBrokerOldConceptForLevel(order, side, legNumber, entry, order.price, currentMode));
       const triggerReady = side === "BUY" ? price <= entry : price >= entry;
@@ -949,7 +949,7 @@ function isBrokerOldConceptForLevel(
   if (order.side !== side) return false;
   const parsed = brokerCommentLevel(order.comment, side);
   if (!parsed || (parsed.mode && parsed.mode !== currentMode)) return false;
-  if (parsed.level === levelIndex) return !priceClose(price, entry);
+  if (parsed.level === levelIndex) return false;
   return priceClose(price, entry);
 }
 
