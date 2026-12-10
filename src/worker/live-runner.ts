@@ -69,6 +69,7 @@ async function loop() {
     activePositions = store.listActivePositions();
     reconcileRemovedPendingOrders(activePositions, brokerPendingOrders);
     reconcileClosedBrokerPositions(activePositions, brokerPositions, tick.last);
+    if (!store.getEnabled()) return;
     await reconcileOpenPositionProtection(config, store.listActivePositions(), brokerPositions);
     if (!settings.tickExecutionEnabled) {
       if (Date.now() - lastTickExecutionSkippedAt > 60000) {
@@ -152,7 +153,14 @@ async function refreshLiveDuringBatch(symbol: string) {
 }
 
 async function syncPendingGridToMarket(config: StrategyConfig, market: MarketState, tick: Tick, currentMode: Position["strategyMode"]) {
-  const pendingPositions = store.listPositions("PENDING").filter((position) => position.symbol === config.symbol && positionMatchesMode(position, currentMode));
+  const pendingPositions = store
+    .listPositions("PENDING")
+    .filter(
+      (position) =>
+        position.symbol === config.symbol &&
+        positionMatchesMode(position, currentMode) &&
+        (config.direction === "both" || position.side.toLowerCase() === config.direction)
+    );
   for (const position of pendingPositions) {
     await refreshLiveDuringBatch(config.symbol);
     if (!isEntrySideReady(market, position.side)) {
