@@ -481,6 +481,13 @@ function getTradeWarning(snapshot: ReturnType<typeof useSnapshot>["snapshot"]) {
   const failedAt = Date.parse(latestFailed.completedAt ?? latestFailed.createdAt);
   if (Number.isFinite(failedAt) && Date.now() - failedAt > 2 * 60 * 1000) return "";
   if (latestFailed.error.includes("stop loss") && price && stopLossLooksValid(config.direction, config.stopLoss, price)) return "";
+  if (
+    latestFailed.error.includes("10027") ||
+    latestFailed.error.includes("AutoTrading disabled") ||
+    latestFailed.error.includes("MT5 Algo")
+  ) {
+    return "MT5 Algo is OFF — bot is trying to send order";
+  }
   const leg = latestFailed.side && latestFailed.levelIndex ? `${latestFailed.side} leg ${latestFailed.levelIndex}` : latestFailed.action;
   return `${leg} rejected: ${latestFailed.error}`;
 }
@@ -828,7 +835,7 @@ function makeTradePlan(snapshot: ReturnType<typeof useSnapshot>["snapshot"]) {
     .map((leg, index) => {
       const legNumber = index + 1;
       const entry = side === "BUY" ? anchor - legNumber * distance : anchor + legNumber * distance;
-      const tp = side === "BUY" ? entry + takeProfitDistance(config, entry) : entry - takeProfitDistance(config, entry);
+      const tp = side === "BUY" ? entry + takeProfitDistance(config, entry, legNumber) : entry - takeProfitDistance(config, entry, legNumber);
       const active = activePositions.find((p) => p.side === side && p.levelIndex === legNumber && priceClose(p.levelPrice, entry));
       const brokerOpen = snapshot.brokerPositions.find((position) => isBrokerPositionForLevel(position, side, legNumber, entry, snapshot.settings.adaptiveHighLowMode));
       const brokerPending = snapshot.brokerPendingOrders.find((order) => isBrokerPendingForLevel(order, side, legNumber, entry, snapshot.settings.adaptiveHighLowMode));

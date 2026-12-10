@@ -221,7 +221,7 @@ async function syncPendingGridToMarket(config: StrategyConfig, market: MarketSta
         nextLevelPrice,
         nextLot,
         config.stopLoss,
-        brokerTakeProfit(config),
+        brokerTakeProfit(config, position.levelIndex),
         position.strategyMode
       );
       if (!result.ok || !result.brokerOrderId) throw new Error(result.error ?? `Could not update pending order for leg ${position.levelIndex}`);
@@ -323,7 +323,7 @@ async function reconcileOpenPositionProtection(
         position.levelIndex,
         brokerPosition.entryPrice,
         config.stopLoss,
-        brokerTakeProfit(config),
+        brokerTakeProfit(config, position.levelIndex),
         brokerPosition.brokerOrderId,
         position.strategyMode
       );
@@ -333,7 +333,7 @@ async function reconcileOpenPositionProtection(
           side: position.side,
           entryPrice: brokerPosition.entryPrice,
           stopLoss: config.stopLoss,
-          takeProfitPoints: brokerTakeProfit(config)
+          takeProfitPoints: brokerTakeProfit(config, position.levelIndex)
         });
       }
     } catch (error) {
@@ -390,7 +390,7 @@ async function executeIntent(intent: TradeIntent, marketPrice: number) {
           intent.levelIndex,
           intent.levelPrice!,
           config.stopLoss,
-          brokerTakeProfit(config),
+          brokerTakeProfit(config, intent.levelIndex),
           intent.pendingOrderType,
           intent.strategyMode ?? settings.adaptiveHighLowMode
         );

@@ -10,7 +10,8 @@ export const configSchema = z.object({
     .array(
       z.object({
         enabled: z.coerce.boolean(),
-        lotSize: z.coerce.number().positive()
+        lotSize: z.coerce.number().positive(),
+        takeProfit: optionalPositiveNumber().optional()
       })
     )
     .min(1)

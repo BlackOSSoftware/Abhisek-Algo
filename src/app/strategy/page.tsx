@@ -17,6 +17,8 @@ export default function StrategyPage() {
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [pendingDirection, setPendingDirection] = useState<"buy" | "sell" | null>(null);
+  const [globalLot, setGlobalLot] = useState(0.01);
+  const [selectedLegs, setSelectedLegs] = useState<number[]>([]);
   const dirtyRef = useRef(false);
 
   useEffect(() => {
@@ -86,6 +88,33 @@ export default function StrategyPage() {
     if (!config) return;
     const legs = config.legs.map((leg, i) => (i === index ? { ...leg, ...patch } : leg));
     replaceConfig({ ...config, legs, maxLegs: legs.length });
+  }
+
+  function applyGlobalLot() {
+    if (!config || !Number.isFinite(globalLot) || globalLot <= 0) return;
+    const legs = config.legs.map((leg) => ({ ...leg, lotSize: globalLot }));
+    replaceConfig({ ...config, legs, maxLegs: legs.length });
+  }
+
+  function toggleLegSelection(index: number) {
+    setSelectedLegs((prev) => (prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index]));
+  }
+
+  function toggleSelectAllLegs() {
+    if (!config) return;
+    if (selectedLegs.length === config.legs.length) {
+      setSelectedLegs([]);
+    } else {
+      setSelectedLegs(config.legs.map((_, i) => i));
+    }
+  }
+
+  function setSelectedLegsEnabled(enabled: boolean) {
+    if (!config || selectedLegs.length === 0) return;
+    const selectedSet = new Set(selectedLegs);
+    const legs = config.legs.map((leg, i) => (selectedSet.has(i) ? { ...leg, enabled } : leg));
+    replaceConfig({ ...config, legs, maxLegs: legs.length });
+    setSelectedLegs([]);
   }
 
   function addLeg() {
@@ -242,7 +271,17 @@ export default function StrategyPage() {
                     <div>
                       <label className="text-sm font-bold text-muted">Per Leg TP</label>
                       <div className="relative mt-1">
-                        <NumericInput value={config.individualTakeProfit} onChange={(value) => patchConfig({ individualTakeProfit: value })} invalid={config.individualTakeProfit <= 0} className="h-10 rounded-lg pr-12" />
+                        <NumericInput
+                          value={config.individualTakeProfit}
+                          onChange={(value) =>
+                            patchConfig({
+                              individualTakeProfit: value,
+                              legs: config.legs.map((leg) => ({ ...leg, takeProfit: null }))
+                            })
+                          }
+                          invalid={config.individualTakeProfit <= 0}
+                          className="h-10 rounded-lg pr-12"
+                        />
                         <span className="pointer-events-none absolute right-3 top-2.5 text-xs font-bold uppercase text-muted">{config.takeProfitType === "percentage" ? "%" : "pt"}</span>
                       </div>
                       {config.takeProfitType === "percentage" && <p className="mt-1 text-xs text-muted">Percentage of each leg's entry price.</p>}
@@ -263,40 +302,134 @@ export default function StrategyPage() {
                 title="Leg Setup"
                 subtitle={`${activeLegs} enabled of ${config.legs.length} legs`}
                 action={
-                  <button type="button" className="btn-secondary h-10 w-full sm:w-auto" onClick={addLeg}>
-                    <Plus size={16} /> Add Leg
-                  </button>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <div className="flex items-center overflow-hidden rounded-lg border border-line bg-white shadow-sm">
+                      <span className="whitespace-nowrap border-r border-line bg-slate-50 px-2.5 py-2 text-xs font-bold uppercase tracking-wide text-muted">
+                        All Lots
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Decrease lot size"
+                        className="grid h-9 w-8 place-items-center text-sm font-bold text-ink transition hover:bg-slate-100"
+                        onClick={() => setGlobalLot((v) => Math.max(0.01, Number(((Number.isFinite(v) ? v : 0.01) - 0.01).toFixed(2))))}
+                      >
+                        −
+                      </button>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        value={Number.isFinite(globalLot) ? globalLot : ""}
+                        onChange={(e) => setGlobalLot(Number(e.target.value))}
+                        className={cn(
+                          "h-9 w-20 border-x border-line bg-transparent px-1.5 text-center text-sm font-semibold tabular-nums text-ink outline-none",
+                          globalLot <= 0 && "text-rose-600"
+                        )}
+                      />
+                      <button
+                        type="button"
+                        aria-label="Increase lot size"
+                        className="grid h-9 w-8 place-items-center text-sm font-bold text-ink transition hover:bg-slate-100"
+                        onClick={() => setGlobalLot((v) => Number(((Number.isFinite(v) ? v : 0) + 0.01).toFixed(2)))}
+                      >
+                        +
+                      </button>
+                      <button
+                        type="button"
+                        className="h-9 whitespace-nowrap border-l border-line bg-slate-900 px-3 text-xs font-bold text-white transition hover:bg-slate-800 disabled:opacity-50"
+                        onClick={applyGlobalLot}
+                        disabled={!Number.isFinite(globalLot) || globalLot <= 0}
+                      >
+                        Apply All
+                      </button>
+                    </div>
+                    <button type="button" className="btn-secondary h-9 w-full sm:w-auto" onClick={addLeg}>
+                      <Plus size={16} /> Add Leg
+                    </button>
+                  </div>
                 }
                 className="overflow-hidden"
               >
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-slate-50 px-3 py-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-ink">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 rounded border-slate-300 accent-slate-900"
+                      checked={config.legs.length > 0 && selectedLegs.length === config.legs.length}
+                      onChange={toggleSelectAllLegs}
+                    />
+                    <span>
+                      {selectedLegs.length > 0
+                        ? `${selectedLegs.length} of ${config.legs.length} selected`
+                        : "Select legs to bulk enable / disable"}
+                    </span>
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="h-8 rounded-lg border border-rose-300 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-40"
+                      onClick={() => setSelectedLegsEnabled(false)}
+                      disabled={selectedLegs.length === 0}
+                    >
+                      Disable Selected {selectedLegs.length > 0 ? `(${selectedLegs.length})` : ""}
+                    </button>
+                    <button
+                      type="button"
+                      className="h-8 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 transition hover:bg-emerald-600 hover:text-white disabled:opacity-40"
+                      onClick={() => setSelectedLegsEnabled(true)}
+                      disabled={selectedLegs.length === 0}
+                    >
+                      Enable Selected {selectedLegs.length > 0 ? `(${selectedLegs.length})` : ""}
+                    </button>
+                  </div>
+                </div>
                 <div className="max-h-[520px] overflow-auto pr-1 sm:max-h-[360px] sm:pr-2">
                   <div className="grid gap-2 xl:grid-cols-2">
                     {config.legs.map((leg, index) => {
                       const sellSelected = config.direction === "sell";
+                      const isSelected = selectedLegs.includes(index);
                       return (
-                      <div key={index} className={cn("grid grid-cols-2 items-center gap-2 rounded-lg border px-2.5 py-2 transition sm:grid-cols-[58px_90px_90px_1fr_auto_auto]", leg.enabled ? (sellSelected ? "border-rose-300 bg-white" : "border-emerald-300 bg-white") : "border-line bg-white opacity-75")}>
-                        <div className="col-span-2 font-bold sm:col-span-1">Leg {index + 1}</div>
-                        <div className="rounded-md border border-line bg-slate-50 px-2 py-1.5 sm:border-0 sm:bg-transparent sm:p-0">
-                          <div className="mb-0.5 text-[10px] font-bold uppercase text-muted">Entry</div>
-                          <div className="text-sm font-semibold">{formatLegPrice(config, anchorPrice, gridStep, index + 1)}</div>
+                      <div key={index} className={cn("grid grid-cols-2 items-center gap-1.5 rounded-lg border px-2 py-1.5 transition sm:grid-cols-[auto_46px_64px_64px_minmax(66px,1fr)_minmax(66px,1fr)_auto_auto]", isSelected ? "border-slate-900 bg-slate-50" : leg.enabled ? (sellSelected ? "border-rose-300 bg-white" : "border-emerald-300 bg-white") : "border-line bg-white opacity-75")}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select Leg ${index + 1}`}
+                          className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-slate-900"
+                          checked={isSelected}
+                          onChange={() => toggleLegSelection(index)}
+                        />
+                        <div className="whitespace-nowrap text-xs font-bold">Leg {index + 1}</div>
+                        <div className="rounded-md border border-line bg-slate-50 px-1.5 py-1 sm:border-0 sm:bg-transparent sm:p-0">
+                          <div className="text-[10px] font-bold uppercase leading-tight text-muted">Entry</div>
+                          <div className="text-xs font-semibold tabular-nums">{formatLegPrice(config, anchorPrice, gridStep, index + 1)}</div>
                         </div>
-                        <div className="rounded-md border border-line bg-slate-50 px-2 py-1.5 sm:border-0 sm:bg-transparent sm:p-0">
-                          <div className="mb-0.5 text-[10px] font-bold uppercase text-muted">TP</div>
-                          <div className={config.direction === "sell" ? "text-sm font-semibold text-rose-700" : "text-sm font-semibold text-emerald-700"}>{formatLegTp(config, anchorPrice, gridStep, index + 1)}</div>
+                        <div className="rounded-md border border-line bg-slate-50 px-1.5 py-1 sm:border-0 sm:bg-transparent sm:p-0">
+                          <div className="text-[10px] font-bold uppercase leading-tight text-muted">TP</div>
+                          <div className={cn("text-xs font-semibold tabular-nums", config.direction === "sell" ? "text-rose-700" : "text-emerald-700")}>{formatLegTp(config, anchorPrice, gridStep, index + 1)}</div>
                         </div>
-                        <div className="col-span-2 sm:col-span-1">
-                          <div className="mb-0.5 text-[10px] font-bold uppercase text-muted">Lot Size</div>
-                          <NumericInput value={leg.lotSize} onChange={(value) => updateLeg(index, { lotSize: value })} invalid={leg.lotSize <= 0} className="h-9 rounded-lg" />
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-bold uppercase leading-tight text-muted">TP ({config.takeProfitType === "percentage" ? "%" : "pt"})</div>
+                          <NumericInput
+                            value={leg.takeProfit ?? config.individualTakeProfit}
+                            onChange={(value) => updateLeg(index, { takeProfit: value })}
+                            invalid={(leg.takeProfit ?? config.individualTakeProfit) <= 0}
+                            step={config.takeProfitType === "percentage" ? 0.1 : 1}
+                            min={config.takeProfitType === "percentage" ? 0.1 : 1}
+                            className="h-8 rounded-md px-1.5 text-xs"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-bold uppercase leading-tight text-muted">Lot</div>
+                          <NumericInput value={leg.lotSize} onChange={(value) => updateLeg(index, { lotSize: value })} invalid={leg.lotSize <= 0} step={0.01} min={0.01} className="h-8 rounded-md px-1.5 text-xs" />
                         </div>
                         <button
                           type="button"
-                          className={cn("h-9 min-w-20 rounded-lg border px-3 text-sm font-bold transition", leg.enabled ? "border-emerald-600 bg-white text-emerald-700 shadow-sm" : "border-line bg-white text-ink hover:border-slate-400")}
+                          className={cn("h-8 min-w-16 rounded-md border px-2 text-xs font-bold transition", leg.enabled ? "border-emerald-600 bg-white text-emerald-700 shadow-sm" : "border-line bg-white text-ink hover:border-slate-400")}
                           onClick={() => updateLeg(index, { enabled: !leg.enabled })}
                         >
                           {leg.enabled ? "Enabled" : "Off"}
                         </button>
-                        <button type="button" className="grid h-9 w-9 place-items-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 transition hover:bg-rose-600 hover:text-white" onClick={() => removeLeg(index)}>
-                          <Trash2 size={16} />
+                        <button type="button" className="grid h-8 w-8 place-items-center rounded-md border border-rose-200 bg-rose-50 text-rose-600 transition hover:bg-rose-600 hover:text-white" onClick={() => removeLeg(index)}>
+                          <Trash2 size={14} />
                         </button>
                       </div>
                       );
@@ -603,7 +736,7 @@ function formatLegPrice(config: StrategyConfig, anchor: number | undefined, step
 function formatLegTp(config: StrategyConfig, anchor: number | undefined, step: number, legNumber: number) {
   if (!anchor || !step) return "-";
   const entry = config.direction === "sell" ? anchor + legNumber * step : anchor - legNumber * step;
-  const tp = config.direction === "sell" ? entry - takeProfitDistance(config, entry) : entry + takeProfitDistance(config, entry);
+  const tp = config.direction === "sell" ? entry - takeProfitDistance(config, entry, legNumber) : entry + takeProfitDistance(config, entry, legNumber);
   return tp.toFixed(2);
 }
 
@@ -611,12 +744,16 @@ function NumericInput({
   value,
   onChange,
   className,
-  invalid
+  invalid,
+  step,
+  min
 }: {
   value: number;
   onChange: (value: number) => void;
   className?: string;
   invalid?: boolean;
+  step?: number;
+  min?: number;
 }) {
   const [text, setText] = useState(String(value));
   const lastValue = useRef(value);
@@ -649,6 +786,9 @@ function NumericInput({
 
   return (
     <input
+      type={step !== undefined ? "number" : "text"}
+      step={step}
+      min={min}
       className={cn(inputClass, invalid && "border-rose-300 focus:border-rose-500 focus:ring-rose-100", className)}
       inputMode="decimal"
       value={text}
@@ -728,6 +868,11 @@ function validateStrategyConfig(config: StrategyConfig, settings: AppSettings) {
   if (!config.symbol.trim()) errors.push("Symbol is required.");
   if (config.gridDistance <= 0) errors.push("Grid distance must be greater than 0.");
   if (config.individualTakeProfit <= 0) errors.push("Per leg TP must be greater than 0.");
+  config.legs.forEach((leg, index) => {
+    if (leg.takeProfit !== undefined && leg.takeProfit !== null && !(leg.takeProfit > 0)) {
+      errors.push(`Leg ${index + 1} TP must be greater than 0.`);
+    }
+  });
   if (config.stopLoss <= 0) errors.push("Stop loss price must be greater than 0.");
   if (!config.legs.some((leg) => leg.enabled)) errors.push("At least one leg must be enabled.");
   const invalidLeg = config.legs.findIndex((leg) => leg.lotSize <= 0);

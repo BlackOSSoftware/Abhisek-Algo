@@ -30,6 +30,22 @@ def fail(message, code=1):
     sys.exit(code)
 
 
+ALGO_OFF_RETCODE = getattr(mt5, "TRADE_RETCODE_CLIENT_DISABLES_AT", 10027)
+TRADE_DISABLED_RETCODE = getattr(mt5, "TRADE_RETCODE_TRADE_DISABLED", 10017)
+
+
+def check_trade_blocked(result):
+    """Turn MT5 'trading disabled' retcodes into a clear, actionable message."""
+    code = getattr(result, "retcode", None)
+    if code == ALGO_OFF_RETCODE:
+        raise RuntimeError("MT5 Algo is OFF — bot is trying to send order")
+    if code == TRADE_DISABLED_RETCODE:
+        raise RuntimeError(
+            "Broker/account is symbol par trading disable kar raha hai (MT5 retcode 10017). "
+            "MT5 me symbol/account ki trading permission check karein."
+        )
+
+
 def init():
     terminal = os.getenv("MT5_TERMINAL_PATH") or None
     ok = mt5.initialize(path=terminal) if terminal else mt5.initialize()
@@ -65,7 +81,7 @@ def symbols_same_family(left, right):
         return False
     if a == b:
         return True
-    return (len(a) >= 4 and (a.startswith(b) or b.startswith(a)))
+    return (len(a) >= 4 and len(b) >= 4 and (a.startswith(b) or b.startswith(a)))
 
 
 def symbol_name_variants(symbol):
@@ -145,7 +161,7 @@ def resolve_symbol(symbol):
     if len(needle) >= 4:
         for item in all_symbols or []:
             compact = normalize_symbol_key(item.name)
-            if compact.startswith(needle) or needle.startswith(compact):
+            if len(compact) >= 4 and (compact.startswith(needle) or needle.startswith(compact)):
                 mt5.symbol_select(item.name, True)
                 _last_resolved[symbol] = item.name
                 return item.name
@@ -269,6 +285,7 @@ def send_market_deal(symbol, side, volume, comment, position=None, stop_loss=Non
                 request["position"] = position
 
             result = mt5.order_send(request)
+            check_trade_blocked(result)
             if result is not None and result.retcode == mt5.TRADE_RETCODE_DONE:
                 return result
             last_error = f"{result} / {mt5.last_error()}"
@@ -596,6 +613,7 @@ def send_pending_limit(symbol, side, volume, level_price, comment, stop_loss, ta
         "type_filling": filling_mode(symbol),
     }
     result = mt5.order_send(request)
+    check_trade_blocked(result)
     placed_retcode = getattr(mt5, "TRADE_RETCODE_PLACED", mt5.TRADE_RETCODE_DONE)
     invalid_price_retcode = getattr(mt5, "TRADE_RETCODE_INVALID_PRICE", 10015)
     if result is not None and result.retcode == invalid_price_retcode:
@@ -745,6 +763,7 @@ def update_position_protection(symbol, side, level_index, level_price, stop_loss
             "comment": comment,
         }
         result = mt5.order_send(request)
+        check_trade_blocked(result)
         if result is None or result.retcode != mt5.TRADE_RETCODE_DONE:
             raise RuntimeError(f"Position protection update failed: {result} / {mt5.last_error()}")
         updated.append(str(pos.ticket))

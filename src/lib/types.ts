@@ -14,6 +14,7 @@ export interface StrategyConfig {
   legs: Array<{
     enabled: boolean;
     lotSize: number;
+    takeProfit?: number | null;
   }>;
   lotMode: LotMode;
   lotSize: number;

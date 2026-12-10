@@ -67,8 +67,8 @@ export async function POST(request: Request) {
         const triggerPrice = side === "BUY" ? tick.ask : tick.bid;
         const levelIsWaiting = side === "BUY" ? body.levelPrice < triggerPrice : body.levelPrice > triggerPrice;
         const broker = levelIsWaiting
-          ? await adapter.open(symbol, side, body.volume, levelIndex, body.levelPrice, config.stopLoss, brokerTakeProfit(config), undefined, settings.adaptiveHighLowMode)
-          : await adapter.openMarket(symbol, side, body.volume, levelIndex, body.levelPrice, config.stopLoss, brokerTakeProfit(config), settings.adaptiveHighLowMode);
+          ? await adapter.open(symbol, side, body.volume, levelIndex, body.levelPrice, config.stopLoss, brokerTakeProfit(config, levelIndex), undefined, settings.adaptiveHighLowMode)
+          : await adapter.openMarket(symbol, side, body.volume, levelIndex, body.levelPrice, config.stopLoss, brokerTakeProfit(config, levelIndex), settings.adaptiveHighLowMode);
         if (!broker.ok) throw new Error(broker.error ?? "Manual order rejected");
         if (broker.skipped && !broker.brokerOrderId) {
           store.releaseOpenLevel(symbol, side, levelIndex, body.levelPrice, settings.adaptiveHighLowMode);

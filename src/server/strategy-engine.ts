@@ -72,7 +72,7 @@ export function evaluateStrategy(input: {
 
   if (intents.every((intent) => intent.action !== "CLOSE_ALL")) {
     for (const p of open) {
-      const tp = takeProfitDistance(config, p.entryPrice);
+      const tp = takeProfitDistance(config, p.entryPrice, p.levelIndex);
       if (p.side === "BUY" && price >= p.entryPrice + tp) intents.push(closeOne(config, p, price, "Buy leg take profit"));
       if (p.side === "SELL" && price <= p.entryPrice - tp) intents.push(closeOne(config, p, price, "Sell leg take profit"));
     }
@@ -188,7 +188,7 @@ function nextReEntryCountFor(config: StrategyConfig, side: Side, levelIndex: num
       position.levelIndex === levelIndex &&
       priceClose(position.levelPrice, levelPrice) &&
       position.closePrice !== undefined &&
-      takeProfitAchieved(position, takeProfitDistance(config, position.entryPrice))
+      takeProfitAchieved(position, takeProfitDistance(config, position.entryPrice, position.levelIndex))
   );
   if (closedTakeProfitPositions.length === 0) return 0;
   if (!config.enableReEntry) return null;
