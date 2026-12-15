@@ -51,12 +51,15 @@ export async function PUT(request: Request) {
   }
   store.setConfig(parsed.data);
   store.setEntryGate(null);
-  // Config edits refresh pendings only. Never wipe/close live positions here.
+  // Config edits refresh only the active-direction pendings. Opposite-side
+  // leftovers kept after a direction switch (clear-pending OFF) must survive.
+  const activeSide = parsed.data.direction === "sell" ? "SELL" : parsed.data.direction === "buy" ? "BUY" : undefined;
   await clearMt5OrdersForSymbol({
     adapter,
     symbol: previous.symbol,
     clearPendingOrders: true,
     closeLivePositions: false,
+    side: activeSide,
     eventType: "PENDING_ORDERS_CLEARED_ON_CONFIG_SAVE"
   });
   return NextResponse.json({ ok: true, config: parsed.data });

@@ -7,41 +7,51 @@ export async function clearMt5OrdersForSymbol({
   symbol,
   clearPendingOrders,
   closeLivePositions,
-  eventType
+  eventType,
+  side
 }: {
   adapter: Mt5Adapter;
   symbol: string;
   clearPendingOrders: boolean;
   closeLivePositions: boolean;
   eventType: string;
+  side?: "BUY" | "SELL";
 }) {
   const clearPending = asClearFlag(clearPendingOrders);
   const closeLive = asClearFlag(closeLivePositions);
   if (!clearPending && !closeLive) {
-    store.event(eventType, { symbol, clearPendingOrders: clearPending, closeLivePositions: closeLive, skipped: true });
+    store.event(eventType, { symbol, clearPendingOrders: clearPending, closeLivePositions: closeLive, side: side ?? null, skipped: true });
     return;
   }
 
   const tick = await adapter.tick(symbol).catch(() => store.getTick());
-  const broker = await adapter.clear(symbol, clearPending, closeLive);
+  const broker = await adapter.clear(symbol, clearPending, closeLive, side);
   if (!broker.ok) throw new Error(broker.error ?? "Broker rejected clear request");
-  clearLocalActiveOrders(symbol, tick?.last, clearPending, closeLive);
+  clearLocalActiveOrders(symbol, tick?.last, clearPending, closeLive, side);
   store.event(eventType, {
     symbol,
     brokerOrderId: broker.brokerOrderId,
     clearPendingOrders: clearPending,
     closeLivePositions: closeLive,
+    side: side ?? null,
     clearedPending: clearPending,
     clearedPositions: closeLive
   });
 }
 
-function clearLocalActiveOrders(symbol: string, marketPrice: number | undefined, clearPendingOrders: boolean, closeLivePositions: boolean) {
+function clearLocalActiveOrders(
+  symbol: string,
+  marketPrice: number | undefined,
+  clearPendingOrders: boolean,
+  closeLivePositions: boolean,
+  side?: "BUY" | "SELL"
+) {
   const active = store
     .listPositions()
     .filter(
       (position) =>
         position.symbol === symbol &&
+        (!side || position.side === side) &&
         ((clearPendingOrders && position.status === "PENDING") || (closeLivePositions && position.status === "OPEN"))
     );
   for (const position of active) {

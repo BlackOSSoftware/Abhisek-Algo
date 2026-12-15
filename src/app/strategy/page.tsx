@@ -69,6 +69,10 @@ export default function StrategyPage() {
         );
         return;
       }
+      // Direction+SL already persisted via /api/config — do not leave dirty=true,
+      // or a later Save Setup would re-clear pendings as a normal config save.
+      dirtyRef.current = false;
+      setDirty(false);
       await reload();
     } finally {
       setSaving(false);

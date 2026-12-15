@@ -118,10 +118,17 @@ export class Mt5Adapter {
     return this.call<Mt5OrderResult>(args);
   }
 
-  async clear(symbol: string, clearPendingOrders: boolean, closeLivePositions: boolean): Promise<Mt5OrderResult> {
+  async clear(
+    symbol: string,
+    clearPendingOrders: boolean,
+    closeLivePositions: boolean,
+    side?: "BUY" | "SELL"
+  ): Promise<Mt5OrderResult> {
     // Large grids can have 50–100+ pendings; 8s default times out mid-clear.
     const clearTimeoutMs = positiveTimeout(process.env.MT5_CLEAR_TIMEOUT_MS, 120_000);
-    return this.call<Mt5OrderResult>(["clear", symbol, String(clearPendingOrders), String(closeLivePositions)], clearTimeoutMs);
+    const args = ["clear", symbol, String(clearPendingOrders), String(closeLivePositions)];
+    if (side) args.push(side);
+    return this.call<Mt5OrderResult>(args, clearTimeoutMs);
   }
 
   async positions(symbol: string): Promise<Mt5BrokerPosition[]> {

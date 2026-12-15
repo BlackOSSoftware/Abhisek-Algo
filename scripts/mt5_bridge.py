@@ -968,12 +968,23 @@ def parse_bool(value):
     return str(value).strip().lower() in ("1", "true", "yes", "y", "on")
 
 
-def clear_orders(symbol, clear_pending=False, clear_positions=False):
-    """Clear strategy orders. Both flags default False so a missing arg cannot wipe live positions."""
+def normalize_side_filter(side):
+    text = str(side or "").strip().upper()
+    if text in ("BUY", "SELL"):
+        return text
+    return None
+
+
+def clear_orders(symbol, clear_pending=False, clear_positions=False, side=None):
+    """Clear strategy orders. Both flags default False so a missing arg cannot wipe live positions.
+    Optional side ("BUY"/"SELL") limits the clear to that side only — used so config saves and
+    direction-switch OFF can keep opposite-side pending/open untouched.
+    """
     ensure_live_enabled()
     real_symbol = resolve_symbol(symbol)
     do_clear_pending = parse_bool(clear_pending)
     do_clear_positions = parse_bool(clear_positions)
+    side_filter = normalize_side_filter(side)
     closed = []
     errors = []
 
@@ -985,6 +996,8 @@ def clear_orders(symbol, clear_pending=False, clear_positions=False):
             raise RuntimeError(f"Could not read pending orders: {mt5.last_error()}")
         for order in pending_orders:
             if getattr(order, "magic", 0) != MAGIC:
+                continue
+            if side_filter and pending_order_side(order) != side_filter:
                 continue
             try:
                 result = cancel_pending_order(order)
@@ -1003,6 +1016,8 @@ def clear_orders(symbol, clear_pending=False, clear_positions=False):
             raise RuntimeError(f"Could not read positions: {mt5.last_error()}")
         for pos in positions:
             if getattr(pos, "magic", 0) != MAGIC:
+                continue
+            if side_filter and position_side(pos) != side_filter:
                 continue
             close_side = "SELL" if position_side(pos) == "BUY" else "BUY"
             close_symbol = str(getattr(pos, "symbol", "") or real_symbol)
@@ -1025,6 +1040,7 @@ def clear_orders(symbol, clear_pending=False, clear_positions=False):
         "symbol": real_symbol,
         "clearedPending": do_clear_pending,
         "clearedPositions": do_clear_positions,
+        "side": side_filter,
         "errors": errors[:20],
         "errorCount": len(errors),
     }
@@ -1193,7 +1209,8 @@ def dispatch(args):
         return clear_orders(
             args[1],
             args[2] if len(args) > 2 else False,
-            args[3] if len(args) > 3 else False
+            args[3] if len(args) > 3 else False,
+            args[4] if len(args) > 4 else None,
         )
     if cmd == "symbols":
         return symbols(args[1] if len(args) > 1 else "")
