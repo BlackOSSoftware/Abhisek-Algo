@@ -12,6 +12,11 @@ build/
 .trader-run/
 __pycache__/
 *.py[cod]
+*.sqlite
 *.sqlite-shm
 *.sqlite-wal
 data/*.sqlite
+data/*.sql
+data/backups/
+data/live-audit-*.json
+data/live-switch-*.json

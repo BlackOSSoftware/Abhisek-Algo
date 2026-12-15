@@ -118,6 +118,7 @@ ON intents(created_at DESC);
 `);
 
 migratePositionStrategyMode();
+migratePositionFilledAt();
 migrateLevelIdentity();
 refreshOpenLevelReservations();
 pruneEvents();
@@ -312,8 +313,8 @@ export const store = {
           .prepare(
             `SELECT side, COUNT(*) AS count
              FROM positions
-             WHERE status IN ('OPEN', 'CLOSED')
-               AND opened_at >= ?
+             WHERE (status = 'OPEN' OR (status = 'CLOSED' AND filled_at IS NOT NULL))
+               AND COALESCE(filled_at, opened_at) >= ?
                AND symbol = ?
              GROUP BY side`
           )
@@ -322,8 +323,8 @@ export const store = {
           .prepare(
             `SELECT side, COUNT(*) AS count
              FROM positions
-             WHERE status IN ('OPEN', 'CLOSED')
-               AND opened_at >= ?
+             WHERE (status = 'OPEN' OR (status = 'CLOSED' AND filled_at IS NOT NULL))
+               AND COALESCE(filled_at, opened_at) >= ?
              GROUP BY side`
           )
           .all(sinceIso)) as Array<{ side: string; count: number }>;
@@ -333,9 +334,13 @@ export const store = {
   },
   insertOpenPosition(position: Position) {
     db.prepare(`
-      INSERT INTO positions(id, symbol, side, level_index, level_price, entry_price, volume, status, opened_at, broker_order_id, re_entry_count, strategy_mode)
-      VALUES(@id, @symbol, @side, @levelIndex, @levelPrice, @entryPrice, @volume, @status, @openedAt, @brokerOrderId, @reEntryCount, @strategyMode)
-    `).run({ ...position, strategyMode: position.strategyMode ?? null });
+      INSERT INTO positions(id, symbol, side, level_index, level_price, entry_price, volume, status, opened_at, filled_at, broker_order_id, re_entry_count, strategy_mode)
+      VALUES(@id, @symbol, @side, @levelIndex, @levelPrice, @entryPrice, @volume, @status, @openedAt, @filledAt, @brokerOrderId, @reEntryCount, @strategyMode)
+    `).run({
+      ...position,
+      filledAt: position.status === "OPEN" ? position.openedAt : null,
+      strategyMode: position.strategyMode ?? null
+    });
   },
   reserveOpenLevel(symbol: string, side: Position["side"], levelIndex: number, levelPrice: number, strategyMode?: AppSettings["adaptiveHighLowMode"]) {
     const mode = strategyMode ?? "";
@@ -381,8 +386,8 @@ export const store = {
     db.prepare("DELETE FROM open_level_reservations WHERE symbol = ?").run(symbol);
   },
   markPositionOpen(id: string, entryPrice: number, brokerOrderId?: string) {
-    db.prepare("UPDATE positions SET status = 'OPEN', entry_price = ?, broker_order_id = ? WHERE id = ? AND status = 'PENDING'")
-      .run(entryPrice, brokerOrderId ?? null, id);
+    db.prepare("UPDATE positions SET status = 'OPEN', entry_price = ?, broker_order_id = ?, filled_at = COALESCE(filled_at, ?) WHERE id = ? AND status = 'PENDING'")
+      .run(entryPrice, brokerOrderId ?? null, now(), id);
   },
   updatePendingPosition(id: string, patch: { levelPrice?: number; entryPrice?: number; volume?: number; brokerOrderId?: string }) {
     const updates: string[] = [];
@@ -553,6 +558,12 @@ function migratePositionStrategyMode() {
   const positionColumns = db.prepare("PRAGMA table_info(positions)").all() as Array<{ name: string }>;
   if (positionColumns.some((column) => column.name === "strategy_mode")) return;
   db.prepare("ALTER TABLE positions ADD COLUMN strategy_mode TEXT").run();
+}
+
+function migratePositionFilledAt() {
+  const positionColumns = db.prepare("PRAGMA table_info(positions)").all() as Array<{ name: string }>;
+  if (positionColumns.some((column) => column.name === "filled_at")) return;
+  db.prepare("ALTER TABLE positions ADD COLUMN filled_at TEXT").run();
 }
 
 function refreshOpenLevelReservations() {
