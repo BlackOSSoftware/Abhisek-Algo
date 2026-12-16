@@ -23,6 +23,7 @@ let browserOpen = true;
 let browserCheckPending = false;
 let lastBrowserCheckAt = 0;
 let lastTickExecutionSkippedAt = 0;
+let lastLiveTradingEnvWarningAt = 0;
 let consecutiveWorkerFailures = 0;
 const pauseAfterFailures = Math.max(1, Number(process.env.WORKER_PAUSE_AFTER_FAILURES ?? 5));
 const browserRequired = process.env.TRADER_BROWSER_REQUIRED === "true";
@@ -103,8 +104,13 @@ async function loop() {
       settings,
       entryGate
     });
+    const liveTradingOk = isLiveTradingEnvEnabled();
+    if (!liveTradingOk && result.intents.some((intent) => intent.action === "OPEN")) {
+      warnLiveTradingEnvDisabled();
+    }
     for (const intent of result.intents) {
       await refreshLiveDuringBatch(config.symbol);
+      if (intent.action === "OPEN" && !liveTradingOk) continue;
       const stampedIntent = intent.action === "OPEN"
         ? { ...intent, idempotencyKey: `${settings.adaptiveHighLowMode}:${intent.idempotencyKey}`, strategyMode: settings.adaptiveHighLowMode }
         : intent;
@@ -498,6 +504,24 @@ function assertUsableTick(tick: Tick) {
   if (tick.bid <= 0 || tick.ask <= 0 || tick.last <= 0) {
     throw new Error("MT5 returned an empty quote");
   }
+}
+
+function isLiveTradingEnvEnabled() {
+  return String(process.env.LIVE_TRADING_ENABLED ?? "false").trim().toLowerCase() === "true";
+}
+
+function warnLiveTradingEnvDisabled() {
+  if (Date.now() - lastLiveTradingEnvWarningAt < 60_000) return;
+  lastLiveTradingEnvWarningAt = Date.now();
+  const message =
+    "LIVE_TRADING_ENABLED is not true. Create/update .env with LIVE_TRADING_ENABLED=true and restart worker/server before broker orders can be sent.";
+  store.event("LIVE_TRADING_ENV_DISABLED", { message });
+  const broker = store.getBrokerSnapshot();
+  store.setBrokerSnapshot({
+    positions: broker.positions,
+    pendingOrders: broker.pendingOrders,
+    error: message
+  });
 }
 
 function maybeResumeAfterMt5Recovery() {

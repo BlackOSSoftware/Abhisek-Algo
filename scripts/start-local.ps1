@@ -98,6 +98,26 @@ function Update-ProjectCode {
   }
 }
 
+function Ensure-EnvFile {
+  $envFile = Join-Path $root ".env"
+  $exampleFile = Join-Path $root ".env.example"
+  if (-not (Test-Path -LiteralPath $envFile)) {
+    if (-not (Test-Path -LiteralPath $exampleFile)) {
+      throw ".env is missing and .env.example was not found. Create .env before starting."
+    }
+    Copy-Item -LiteralPath $exampleFile -Destination $envFile -Force
+    Write-Host "Created .env from .env.example" -ForegroundColor Yellow
+  }
+
+  $liveTrading = Select-String -LiteralPath $envFile -Pattern '^\s*LIVE_TRADING_ENABLED\s*=\s*true\s*$' -Quiet
+  if (-not $liveTrading) {
+    Write-Host "WARNING: LIVE_TRADING_ENABLED is not true in .env" -ForegroundColor Yellow
+    Write-Host "Broker orders will fail until you set LIVE_TRADING_ENABLED=true and restart." -ForegroundColor Yellow
+  } else {
+    Write-Host "LIVE_TRADING_ENABLED=true" -ForegroundColor Green
+  }
+}
+
 function Ensure-NodeDependencies {
   $lockFile = Join-Path $root "package-lock.json"
   if (-not (Test-Path $lockFile)) {
@@ -647,6 +667,7 @@ Stop-ExistingTraderProcesses
 Stop-OrphanTraderWorkerProcesses
 Stop-LocalPortProcesses -Port 3000
 Start-Sleep -Seconds 2
+Ensure-EnvFile
 Ensure-NodeDependencies
 Ensure-Mt5PythonPackage
 Ensure-ProjectBuild

@@ -18,6 +18,16 @@ export async function POST(request: Request) {
       if (!config.stopLoss || config.stopLoss <= 0) {
         return NextResponse.json({ ok: false, error: "Stop loss is required before trading can start" }, { status: 400 });
       }
+      if (String(process.env.LIVE_TRADING_ENABLED ?? "false").trim().toLowerCase() !== "true") {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              "LIVE_TRADING_ENABLED must be true in .env before Enable. Copy .env.example to .env, set LIVE_TRADING_ENABLED=true, then restart server + worker."
+          },
+          { status: 400 }
+        );
+      }
       const settings = store.getSettings();
       const [tick, rawMarket] = await Promise.all([adapter.tick(config.symbol), adapter.dayRange(config.symbol)]);
       const { market } = resolveSessionAdaptiveMarket(rawMarket, store.getMarket(), tick, settings);

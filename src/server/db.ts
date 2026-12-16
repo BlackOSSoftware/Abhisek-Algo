@@ -440,7 +440,7 @@ export const store = {
     const legs = config.legs.map((leg, legIndex) => (legIndex === index ? { ...leg, enabled } : leg));
     this.setConfig({ ...config, legs, maxLegs: legs.length });
   },
-  createIntent(intent: TradeIntent) {
+  createIntent(intent: TradeIntent, options?: { failedRetryAfterMs?: number }) {
     const record = {
       idempotencyKey: intent.idempotencyKey,
       symbol: intent.symbol,
@@ -452,6 +452,10 @@ export const store = {
       reason: intent.reason,
       createdAt: now()
     };
+    // FAILED intents used to reset to PENDING every worker tick (~500ms), which
+    // flooded logs when env/config blocked every order (e.g. LIVE_TRADING_ENABLED).
+    const failedRetryAfterMs = Math.max(5_000, options?.failedRetryAfterMs ?? 60_000);
+    const failedRetryBefore = new Date(Date.now() - failedRetryAfterMs).toISOString();
     const result = db.prepare(`
       INSERT INTO intents(idempotency_key, symbol, action, side, level_index, level_price, volume, reason, created_at)
       VALUES(@idempotencyKey, @symbol, @action, @side, @levelIndex, @levelPrice, @volume, @reason, @createdAt)
@@ -468,8 +472,9 @@ export const store = {
         error = NULL,
         created_at = excluded.created_at,
         completed_at = NULL
-      WHERE intents.status != 'PENDING'
-    `).run(record);
+      WHERE intents.status = 'DONE'
+         OR (intents.status = 'FAILED' AND intents.completed_at IS NOT NULL AND intents.completed_at <= @failedRetryBefore)
+    `).run({ ...record, failedRetryBefore });
     return result.changes === 1;
   },
   completeIntent(idempotencyKey: string, brokerOrderId?: string) {

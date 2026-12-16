@@ -488,6 +488,9 @@ function getTradeWarning(snapshot: ReturnType<typeof useSnapshot>["snapshot"]) {
   ) {
     return "MT5 Algo is OFF — bot is trying to send order";
   }
+  if (latestFailed.error.includes("LIVE_TRADING_ENABLED")) {
+    return "LIVE_TRADING_ENABLED is OFF in .env — set it to true and restart server + worker";
+  }
   const leg = latestFailed.side && latestFailed.levelIndex ? `${latestFailed.side} leg ${latestFailed.levelIndex}` : latestFailed.action;
   return `${leg} rejected: ${latestFailed.error}`;
 }
