@@ -28,6 +28,7 @@ export function AppShell({
   const pathname = usePathname();
   const { theme, setTheme } = useTheme();
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const [shellError, setShellError] = useState<string | null>(null);
 
   async function toggleTrading(enabled: boolean) {
     setBusyLabel(enabled ? "Enabling engine" : "Disabling engine");
@@ -39,7 +40,9 @@ export function AppShell({
       });
       if (!response.ok) {
         const data = (await response.json()) as { error?: string };
-        window.alert(data.error ?? "Trading could not be updated");
+        setShellError(data.error ?? "Trading could not be updated");
+      } else {
+        setShellError(null);
       }
       await onRefresh?.();
     } finally {
@@ -130,11 +133,21 @@ export function AppShell({
 
         <section className="min-w-0 flex-1">
           <header className={cn("sticky top-0 z-20 border-b backdrop-blur", theme === "dark" ? "border-zinc-800 bg-black/90" : "border-white/70 bg-white/85 shadow-sm")}>
-            {liveIssue && (
+            {(liveIssue || shellError) && (
               <div className={cn("border-b px-3 py-2 text-xs font-semibold sm:px-6", theme === "dark" ? "border-rose-900 bg-rose-950 text-rose-100" : "border-rose-200 bg-rose-50 text-rose-800")}>
-                <div className="mx-auto flex max-w-7xl items-center gap-2 xl:px-2">
-                  <AlertTriangle size={16} className="shrink-0" />
-                  <span className="min-w-0 truncate">{liveIssue}</span>
+                <div className="mx-auto flex max-w-7xl items-start gap-2 xl:px-2">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+                  <span className="min-w-0 flex-1 break-words">{shellError || liveIssue}</span>
+                  {shellError && (
+                    <button
+                      type="button"
+                      className={cn("grid h-6 w-6 shrink-0 place-items-center rounded border", theme === "dark" ? "border-rose-800 hover:bg-rose-900" : "border-rose-300 bg-white/70 hover:bg-white")}
+                      onClick={() => setShellError(null)}
+                      aria-label="Dismiss error"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
                 </div>
               </div>
             )}

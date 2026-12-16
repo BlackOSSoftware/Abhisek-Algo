@@ -531,6 +531,9 @@ function maybeResumeAfterMt5Recovery() {
     return;
   }
   // Only auto-resume pauses caused by MT5/bridge unhealthy — never daily TP / manual Off.
+  const config = store.getConfig();
+  store.clearFailedIntents(config.symbol);
+  store.clearStalePendingIntents(config.symbol);
   store.clearMt5UnhealthyPause();
   store.setEnabled(true);
   store.event("TRADING_RESUMED_MT5_HEALTHY", {

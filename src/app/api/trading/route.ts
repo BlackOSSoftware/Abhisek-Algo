@@ -35,6 +35,17 @@ export async function POST(request: Request) {
       store.setMarket(market);
       store.setEntryGate(createEntryStartGate(config, market, tick));
       store.clearMt5UnhealthyPause();
+      // Algo-off / reject leaves FAILED intents on a 60s cooldown; without this,
+      // Disable→Enable looks "on" but the worker never re-queues the same legs.
+      const clearedFailed = store.clearFailedIntents(config.symbol);
+      const clearedStalePending = store.clearStalePendingIntents(config.symbol);
+      if (clearedFailed > 0 || clearedStalePending > 0) {
+        store.event("INTENTS_RESET_ON_ENABLE", {
+          symbol: config.symbol,
+          clearedFailed,
+          clearedStalePending
+        });
+      }
       store.setEnabled(true);
     } else {
       const config = store.getConfig();
@@ -42,6 +53,7 @@ export async function POST(request: Request) {
       store.clearMt5UnhealthyPause();
       store.setEnabled(false);
       store.setEntryGate(null);
+      store.clearFailedIntents(config.symbol);
       await clearMt5OrdersForSymbol({
         adapter,
         symbol: config.symbol,

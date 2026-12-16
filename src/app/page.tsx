@@ -32,6 +32,7 @@ export default function DashboardPage() {
   const tradeWarning = getTradeWarning(snapshot);
   const tradeWarningKey = getTradeWarningKey(snapshot, tradeWarning);
   const [dismissedWarningKey, setDismissedWarningKey] = useState("");
+  const [actionError, setActionError] = useState("");
   const activeWarningKeyRef = useRef("");
   const switchingDirectionRef = useRef(false);
 
@@ -72,9 +73,11 @@ export default function DashboardPage() {
     });
     const data = (await response.json().catch(() => ({}))) as { ok?: boolean; skipped?: boolean; reason?: string; error?: string };
     if (!response.ok || data.ok === false) {
-      window.alert(data.error ?? "Manual order was rejected");
+      setActionError(data.error ?? "Manual order was rejected");
     } else if (data.skipped) {
-      window.alert(data.reason ?? "Manual order was skipped");
+      setActionError(data.reason ?? "Manual order was skipped");
+    } else {
+      setActionError("");
     }
     await reload();
   }
@@ -89,7 +92,9 @@ export default function DashboardPage() {
     });
     const data = (await response.json().catch(() => ({}))) as { error?: string };
     if (!response.ok) {
-      window.alert(data.error ?? `Pending order lot update failed for leg ${row.leg}`);
+      setActionError(data.error ?? `Pending order lot update failed for leg ${row.leg}`);
+    } else {
+      setActionError("");
     }
     await reload();
   }
@@ -112,13 +117,14 @@ export default function DashboardPage() {
       });
       const data = (await response.json().catch(() => ({}))) as { error?: unknown; ok?: boolean };
       if (!response.ok) {
-        window.alert(
+        setActionError(
           typeof data.error === "string"
             ? data.error
             : "Direction switch failed. Pending orders may not have cleared — check Settings → Logs."
         );
         return;
       }
+      setActionError("");
       await reload();
     } finally {
       switchingDirectionRef.current = false;
@@ -129,7 +135,10 @@ export default function DashboardPage() {
   return (
     <AppShell snapshot={snapshot} onRefresh={reload}>
       <div className="grid gap-4 sm:gap-5">
-        {tradeWarning && tradeWarningKey && dismissedWarningKey !== tradeWarningKey && <TradeWarningModal message={tradeWarning} onClose={() => setDismissedWarningKey(tradeWarningKey)} />}
+        {actionError && <TradeWarningBanner message={actionError} onClose={() => setActionError("")} />}
+        {tradeWarning && tradeWarningKey && dismissedWarningKey !== tradeWarningKey && (
+          <TradeWarningBanner message={tradeWarning} onClose={() => setDismissedWarningKey(tradeWarningKey)} />
+        )}
         {pendingDirection && snapshot?.config && (
           <DirectionSwitchStopLossModal
             direction={pendingDirection}
@@ -265,32 +274,23 @@ export default function DashboardPage() {
   );
 }
 
-function TradeWarningModal({ message, onClose }: { message: string; onClose: () => void }) {
+function TradeWarningBanner({ message, onClose }: { message: string; onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 px-4 py-6 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-xl border border-rose-300 bg-white p-4 text-ink shadow-2xl">
-        <div className="flex items-start gap-3">
-          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700">
-            <AlertTriangle size={22} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-base font-bold text-rose-800">Order warning</div>
-            <div className="mt-1 break-words text-sm font-semibold leading-6 text-rose-700">{message}</div>
-          </div>
-          <button
-            type="button"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-ink"
-            onClick={onClose}
-            aria-label="Close warning"
-          >
-            <X size={16} />
-          </button>
+    <div className="sticky top-0 z-30 -mx-3 mb-1 border-b border-rose-300 bg-rose-50 px-3 py-2.5 text-rose-900 shadow-sm sm:-mx-0 sm:rounded-xl sm:border sm:px-4">
+      <div className="flex items-start gap-2.5">
+        <AlertTriangle size={18} className="mt-0.5 shrink-0 text-rose-700" />
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-bold uppercase tracking-wide text-rose-800">Order warning</div>
+          <div className="mt-0.5 break-words text-sm font-semibold leading-5 text-rose-700">{message}</div>
         </div>
-        <div className="mt-4 flex justify-end">
-          <button type="button" className="h-10 rounded-lg border border-rose-600 bg-rose-600 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-rose-700" onClick={onClose}>
-            OK
-          </button>
-        </div>
+        <button
+          type="button"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-md border border-rose-200 bg-white text-rose-700 transition hover:bg-rose-100"
+          onClick={onClose}
+          aria-label="Dismiss warning"
+        >
+          <X size={14} />
+        </button>
       </div>
     </div>
   );
@@ -500,7 +500,16 @@ function getTradeWarningKey(snapshot: ReturnType<typeof useSnapshot>["snapshot"]
   const config = snapshot.config;
   if (warning.startsWith("Buy mode needs Stop Loss")) return `${config.symbol}:buy-stop-loss:${config.stopLoss}`;
   if (warning.startsWith("Sell mode needs Stop Loss")) return `${config.symbol}:sell-stop-loss:${config.stopLoss}`;
-  return warning;
+  if (warning.includes("LIVE_TRADING_ENABLED") || warning.includes("LIVE_TRADING is OFF")) {
+    return `${config.symbol}:live-trading-env`;
+  }
+  if (warning.includes("MT5 Algo is OFF") || warning.includes("10027") || warning.includes("AutoTrading")) {
+    return `${config.symbol}:mt5-algo-off`;
+  }
+  // Same broker error across different legs must share one dismiss key.
+  const rejected = warning.match(/rejected:\s*(.*)$/i);
+  if (rejected?.[1]) return `${config.symbol}:reject:${rejected[1]}`;
+  return `${config.symbol}:warning:${warning}`;
 }
 
 function stopLossLooksValid(direction: "buy" | "sell" | "both", stopLoss: number, price: number) {

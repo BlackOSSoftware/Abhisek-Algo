@@ -2,7 +2,7 @@
 
 import { takeProfitDistance } from "@/lib/take-profit";
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Percent, Plus, Save, Search, Target, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, Check, Percent, Plus, Save, Search, Target, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/trader/app-shell";
 import { SectionCard } from "@/components/trader/cards";
 import { normalizeConfig, useSnapshot } from "@/components/trader/use-snapshot";
@@ -19,6 +19,7 @@ export default function StrategyPage() {
   const [pendingDirection, setPendingDirection] = useState<"buy" | "sell" | null>(null);
   const [globalLot, setGlobalLot] = useState(0.01);
   const [selectedLegs, setSelectedLegs] = useState<number[]>([]);
+  const [actionError, setActionError] = useState("");
   const dirtyRef = useRef(false);
 
   useEffect(() => {
@@ -62,13 +63,14 @@ export default function StrategyPage() {
       });
       const data = (await response.json().catch(() => ({}))) as { error?: unknown };
       if (!response.ok) {
-        window.alert(
+        setActionError(
           typeof data.error === "string"
             ? data.error
             : "Direction switch failed. Pending orders may not have cleared — check Settings → Logs."
         );
         return;
       }
+      setActionError("");
       // Direction+SL already persisted via /api/config — do not leave dirty=true,
       // or a later Save Setup would re-clear pendings as a normal config save.
       dirtyRef.current = false;
@@ -152,7 +154,7 @@ export default function StrategyPage() {
       setDirty(false);
       await reload();
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Could not save setup.");
+      setActionError(error instanceof Error ? error.message : "Could not save setup.");
     } finally {
       setSaving(false);
     }
@@ -169,6 +171,25 @@ export default function StrategyPage() {
   return (
     <AppShell snapshot={snapshot} onRefresh={reload}>
       <div className="grid gap-3">
+        {actionError && (
+          <div className="sticky top-0 z-30 -mx-3 mb-1 border-b border-rose-300 bg-rose-50 px-3 py-2.5 text-rose-900 shadow-sm sm:-mx-0 sm:rounded-xl sm:border sm:px-4">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle size={18} className="mt-0.5 shrink-0 text-rose-700" />
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-bold uppercase tracking-wide text-rose-800">Error</div>
+                <div className="mt-0.5 break-words text-sm font-semibold leading-5 text-rose-700">{actionError}</div>
+              </div>
+              <button
+                type="button"
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-md border border-rose-200 bg-white text-rose-700 transition hover:bg-rose-100"
+                onClick={() => setActionError("")}
+                aria-label="Dismiss error"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        )}
         {pendingDirection && config && (
           <DirectionSwitchStopLossModal
             direction={pendingDirection}

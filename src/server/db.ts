@@ -477,6 +477,21 @@ export const store = {
     `).run({ ...record, failedRetryBefore });
     return result.changes === 1;
   },
+  /** Drop FAILED intents so Enable can retry immediately (e.g. after MT5 Algo was OFF). */
+  clearFailedIntents(symbol?: string) {
+    if (symbol) {
+      return db.prepare("DELETE FROM intents WHERE status = 'FAILED' AND symbol = ?").run(symbol).changes;
+    }
+    return db.prepare("DELETE FROM intents WHERE status = 'FAILED'").run().changes;
+  },
+  /**
+   * Drop stale PENDING intents that never completed (crash / stuck lock).
+   * Fresh PENDING rows are left alone so an in-flight order is not duplicated.
+   */
+  clearStalePendingIntents(symbol: string, olderThanMs = 120_000) {
+    const cutoff = new Date(Date.now() - Math.max(5_000, olderThanMs)).toISOString();
+    return db.prepare("DELETE FROM intents WHERE status = 'PENDING' AND symbol = ? AND created_at <= ?").run(symbol, cutoff).changes;
+  },
   completeIntent(idempotencyKey: string, brokerOrderId?: string) {
     db.prepare("UPDATE intents SET status = 'DONE', broker_order_id = ?, completed_at = ? WHERE idempotency_key = ?")
       .run(brokerOrderId ?? null, now(), idempotencyKey);

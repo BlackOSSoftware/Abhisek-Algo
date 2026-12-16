@@ -1,6 +1,6 @@
 "use client";
 
-import { FileText, RefreshCw, Save, Settings as SettingsIcon, Trash2, X } from "lucide-react";
+import { AlertTriangle, FileText, RefreshCw, Save, Settings as SettingsIcon, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/trader/app-shell";
 import { SectionCard } from "@/components/trader/cards";
@@ -19,6 +19,7 @@ export default function SettingsPage() {
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [cleanMessage, setCleanMessage] = useState("");
+  const [actionError, setActionError] = useState("");
   const [logsOpen, setLogsOpen] = useState(false);
   const [logKind, setLogKind] = useState<LogKind>("errors");
   const [logs, setLogs] = useState<LogRow[]>([]);
@@ -48,9 +49,10 @@ export default function SettingsPage() {
         body: JSON.stringify(next)
       });
       if (!response.ok) {
-        window.alert("Could not save settings. Please try again.");
+        setActionError("Could not save settings. Please try again.");
         return;
       }
+      setActionError("");
       setDirty(false);
       setSaved(true);
       window.setTimeout(() => setSaved(false), 1200);
@@ -121,6 +123,25 @@ export default function SettingsPage() {
   return (
     <AppShell snapshot={snapshot} onRefresh={reload}>
       <div className="grid gap-4">
+        {actionError && (
+          <div className="sticky top-0 z-30 -mx-3 mb-1 border-b border-rose-300 bg-rose-50 px-3 py-2.5 text-rose-900 shadow-sm sm:-mx-0 sm:rounded-xl sm:border sm:px-4">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle size={18} className="mt-0.5 shrink-0 text-rose-700" />
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-bold uppercase tracking-wide text-rose-800">Error</div>
+                <div className="mt-0.5 break-words text-sm font-semibold leading-5 text-rose-700">{actionError}</div>
+              </div>
+              <button
+                type="button"
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-md border border-rose-200 bg-white text-rose-700 transition hover:bg-rose-100"
+                onClick={() => setActionError("")}
+                aria-label="Dismiss error"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        )}
         <SectionCard
           title="Settings"
           subtitle={dirty ? "Unsaved changes. Click Save to apply." : saved ? "Settings saved." : "Toggles auto-save. You can also press Save anytime."}
