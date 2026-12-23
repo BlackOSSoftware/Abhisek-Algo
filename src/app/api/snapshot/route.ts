@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isPast, isTimeBetween, istDayBounds } from "@/lib/time";
+import { istDayBounds } from "@/lib/time";
 import { store } from "@/server/db";
 import { isEntrySideReady, recentBreakoutMessage, resolveAdaptiveMarket } from "@/lib/adaptive-market";
 
@@ -54,7 +54,7 @@ export async function GET(request: Request) {
       issue: health.issue,
       state: health.state,
       tickAgeSeconds: health.tickAgeSeconds,
-      canEnter: health.live && entryReady && settings.tickExecutionEnabled && enabled && isTimeBetween(config.tradingStartTime, config.tradingEndTime, now) && !isPast(config.entryCutoffTime, now),
+      canEnter: health.live && entryReady && settings.tickExecutionEnabled && enabled,
       message: health.issue ?? (!enabled ? disabledMessage : !entryReady ? recentBreakoutMessage(market, config.direction === "sell" ? "SELL" : "BUY") : settings.tickExecutionEnabled ? "MT5 order sync enabled" : "MT5 order sync disabled")
     }
   };

@@ -1,5 +1,5 @@
 import { takeProfitDistance } from "@/lib/take-profit";
-import { todayKey, isPast, isTimeBetween } from "@/lib/time";
+import { todayKey } from "@/lib/time";
 import { isEntrySideReady, recentBreakoutMessage } from "@/lib/adaptive-market";
 import type { AccountSnapshot, AppSettings, EntryStartGate, MarketState, Position, Side, StrategyConfig, Tick, TradeIntent } from "@/lib/types";
 
@@ -25,17 +25,15 @@ export function evaluateStrategy(input: {
   const open = input.positions.filter((p) => p.status === "OPEN");
   const intents: TradeIntent[] = [];
   const warnings: string[] = [];
-  const canTradeSession = isTimeBetween(config.tradingStartTime, config.tradingEndTime, now);
   const buyReady = isEntrySideReady(input.market, "BUY");
   const sellReady = isEntrySideReady(input.market, "SELL");
   const directionReady = config.direction === "both" ? buyReady || sellReady : config.direction === "buy" ? buyReady : sellReady;
-  const canEnter = marketReady && directionReady && canTradeSession && !isPast(config.entryCutoffTime, now) && input.enabled;
+  const canEnter = marketReady && directionReady && input.enabled;
   const spread = Math.abs(input.tick.ask - input.tick.bid);
 
   if (!marketReady) warnings.push("MT5 day candle unavailable");
   if (marketReady && !directionReady) warnings.push(recentBreakoutMessage(input.market, config.direction === "sell" ? "SELL" : "BUY"));
   if (!input.enabled) warnings.push("Trading disabled");
-  if (!canTradeSession) warnings.push("Outside trading session");
   if (config.enableSpreadFilter && spread > config.maxSpread) warnings.push("Spread filter active");
 
   const floatingPnl = estimatePnl(open, price);

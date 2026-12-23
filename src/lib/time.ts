@@ -30,7 +30,9 @@ export function secondsUntil(time: string, now = new Date()) {
 }
 
 export function isTimeBetween(start: string, end: string, now = new Date()) {
-  const current = now.getHours() * 60 + now.getMinutes();
+  const offsetMinutes = Number(process.env.TRADING_TIMEZONE_OFFSET_MINUTES ?? 330);
+  const shifted = new Date(now.getTime() + offsetMinutes * 60_000);
+  const current = shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
   const [sh, sm] = start.split(":").map(Number);
   const [eh, em] = end.split(":").map(Number);
   const from = sh * 60 + sm;
@@ -39,7 +41,9 @@ export function isTimeBetween(start: string, end: string, now = new Date()) {
 }
 
 export function isPast(time: string, now = new Date()) {
-  const current = now.getHours() * 60 + now.getMinutes();
+  const offsetMinutes = Number(process.env.TRADING_TIMEZONE_OFFSET_MINUTES ?? 330);
+  const shifted = new Date(now.getTime() + offsetMinutes * 60_000);
+  const current = shifted.getUTCHours() * 60 + shifted.getUTCMinutes();
   const [hours, minutes] = time.split(":").map(Number);
   return current >= hours * 60 + minutes;
 }
